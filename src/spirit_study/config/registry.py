@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import yaml
@@ -24,6 +24,7 @@ class ModelProfile:
     context_window: int
     input_price_per_mtok: float
     output_price_per_mtok: float
+    extra_body: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,12 @@ def load_profiles(path: Path | None = None) -> dict[str, ModelProfile]:
     }
 
 
+def load_roles(path: Path | None = None) -> dict[str, str | list[str]]:
+    """Load role-to-profile assignments from ``models.yaml``."""
+    data = yaml.safe_load((path or DEFAULT_PROFILES_PATH).read_text(encoding="utf-8")) or {}
+    return dict(data.get("roles") or {})
+
+
 def resolve(
     name: str,
     settings: Settings,
@@ -56,4 +63,6 @@ def resolve(
     api_key = getattr(settings, profile.api_key_env.lower(), None)
     if not api_key:
         raise RuntimeError(f"Missing credential for {name}: set {profile.api_key_env}")
+    if profile.api_key_env == "DASHSCOPE_API_KEY" and settings.dashscope_base_url:
+        profile = replace(profile, base_url=settings.dashscope_base_url)
     return ResolvedModel(profile=profile, api_key=api_key)

@@ -9,6 +9,7 @@ __pycache__/
 data/raw/
 data/*.sqlite
 runs/
+reports/
 *.log
 dist/
 build/

@@ -26,10 +26,42 @@ def reset(connection: sqlite3.Connection) -> None:
     """Drop and recreate every corpus table."""
     connection.executescript(
         """
+        DROP TABLE IF EXISTS witness_alignment;
+        DROP TABLE IF EXISTS witness_coverage;
+        DROP TABLE IF EXISTS witness_token;
+        DROP TABLE IF EXISTS witness_verse;
+        DROP TABLE IF EXISTS witness;
+        DROP TABLE IF EXISTS source;
+        DROP TABLE IF EXISTS versification;
+        DROP TABLE IF EXISTS variant_verse;
+        DROP TABLE IF EXISTS occurrence_passage;
+        DROP TABLE IF EXISTS passage;
+        DROP TABLE IF EXISTS token_clause;
+        DROP TABLE IF EXISTS macula_token;
+        DROP TABLE IF EXISTS macula_clause;
+        DROP TABLE IF EXISTS macula_sentence;
+        DROP TABLE IF EXISTS edition_reading;
         DROP TABLE IF EXISTS edition_membership;
         DROP TABLE IF EXISTS variant_reading;
         DROP TABLE IF EXISTS token;
         """
     )
     connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    connection.commit()
+
+
+def reset_witnesses(connection: sqlite3.Connection) -> None:
+    """Clear witness, coverage, alignment and versification data while keeping the base corpus."""
+    connection.executescript(
+        """
+        DELETE FROM witness_alignment;
+        DELETE FROM witness_coverage;
+        DELETE FROM witness_token;
+        DELETE FROM witness_verse;
+        DELETE FROM witness;
+        DELETE FROM source;
+        DELETE FROM versification;
+        DELETE FROM variant_verse;
+        """
+    )
     connection.commit()

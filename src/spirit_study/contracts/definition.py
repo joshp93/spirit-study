@@ -18,6 +18,7 @@ class Definition(BaseModel):
     scope: Literal["all", "hebrew_ot", "aramaic_ot", "greek_nt", "corpus_specific"]
     supporting_findings: list[str] = Field(min_length=1)
     supporting_occurrences: list[str] = Field(min_length=1)
+    supporting_consultations: list[str] = Field(default_factory=list)
     alternatives_considered: list[str] = Field(default_factory=list)
     confidence: float = Field(ge=0, le=1)
     source: Literal["induced", "editorial_comparison", "consultation"] = "induced"

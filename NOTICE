@@ -1,0 +1,57 @@
+Spirit Study - data attribution and licences
+
+The derived corpus and outputs of this project combine several upstream sources. The
+combined dataset is licensed CC BY-NC-SA 4.0 and must not be used commercially. Raw
+upstream files are downloaded locally and are not redistributed by this repository.
+
+Sources
+-------
+
+STEPBible TAHOT and TAGNT
+  Licence: CC BY 4.0
+  Attribution: STEPBible.org
+  URL: https://github.com/STEPBible/STEPBible-Data
+  Used for: Hebrew and Greek base tokens, morphology, edition membership and variant flags.
+
+Macula Hebrew and Macula Greek
+  Licence: CC BY 4.0
+  Attribution: Clear Bible
+  URLs: https://github.com/Clear-Bible/macula-hebrew
+        https://github.com/Clear-Bible/macula-greek
+  Used for: clause and sentence boundaries, and token-level alignment.
+
+World English Bible (WEB)
+  Licence: Public domain
+  Attribution: eBible.org
+  URL: https://ebible.org/Scriptures/eng-web_usfm.zip
+  Used for: English orientation text in the review page.
+
+CNTR electronic transcriptions
+  Licence: CC BY-SA 4.0
+  Attribution: Copyright (c) 2020-2026 Alan Bunning and the Center for New Testament
+  Restoration. Attribution must be preserved in derivative works.
+  URL: https://github.com/Center-for-New-Testament-Restoration/transcriptions
+  Used for: early Greek witness readings (CNTR class 1) and their coverage.
+
+CACCHT Dead Sea Scrolls dataset (ETCBC/dss)
+  Licence: Data CC BY-NC 4.0; code MIT
+  Attribution: CACCHT project (Jarod Jacobs, Martijn Naaijer, Dirk Roorda, Robert Rezetko,
+  Oliver Glanz, Willem van Peursen); transcriptions by Martin G. Abegg, Jr.
+  URL: https://github.com/ETCBC/dss
+  Used for: fragmentary Hebrew/Aramaic witness readings and verse coverage.
+
+Copenhagen Alliance versification specification
+  Licence: CC BY 4.0
+  Attribution: Copenhagen Alliance Versification Working Group
+  URL: https://github.com/Copenhagen-Alliance/versification-specification
+  Used for: English (WEB) to Hebrew (org) verse mapping.
+
+Changes
+-------
+
+This project normalises Greek and Hebrew text, aligns witness words to base tokens, computes
+coverage tables and builds derived context windows. These are transformations of the
+upstream data, not reproductions of it. Alignment confidence and exclusion are recorded so
+that uncertain readings can be identified.
+
+No endorsement by any upstream provider is implied.

@@ -6,8 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from spirit_study.contracts.blackboard import BlackboardProtocol
 from spirit_study.contracts.lexeme import LexemeSpec
+from spirit_study.contracts.llm import LLMClient
+from spirit_study.contracts.prompts import PromptSource
 from spirit_study.contracts.result import StudyResult
+from spirit_study.contracts.run import Pack
 
 
 @dataclass(frozen=True)
@@ -18,6 +22,12 @@ class DriverContext:
     run_dir: Path
     spec: LexemeSpec
     blackboard_path: Path
+    packs: list[Pack]
+    prompts: PromptSource
+    llm: LLMClient
+    blackboard: BlackboardProtocol
+    seed: int = 0
+    consult_deadline_seconds: float = 0.0
 
 
 class StudyDriver(Protocol):

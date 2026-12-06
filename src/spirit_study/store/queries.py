@@ -35,15 +35,21 @@ def token_counts(
     return [dict(row) for row in rows]
 
 
-def edition_counts(connection: sqlite3.Connection) -> list[dict[str, object]]:
-    """Return edition membership counts, most common first."""
+def edition_counts(
+    connection: sqlite3.Connection,
+    bases: Sequence[str] = ("G4151",),
+) -> list[dict[str, object]]:
+    """Return edition membership counts for the focus lexeme, most common first."""
+    placeholders = ", ".join("?" for _ in bases)
     rows = connection.execute(
-        """
-        SELECT edition, COUNT(*) AS occurrences
-        FROM edition_membership
-        GROUP BY edition
-        ORDER BY occurrences DESC, edition
-        """
+        f"""
+        SELECT em.edition, COUNT(*) AS occurrences
+        FROM edition_membership em JOIN token t ON t.id = em.token_id
+        WHERE t.strong_base IN ({placeholders})
+        GROUP BY em.edition
+        ORDER BY occurrences DESC, em.edition
+        """,
+        tuple(bases),
     ).fetchall()
     return [dict(row) for row in rows]
 

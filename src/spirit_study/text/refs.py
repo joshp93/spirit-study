@@ -31,6 +31,7 @@ HEBREW_SECTIONS = {
     "Oba": "Latter Prophets",
     "Jon": "Latter Prophets",
     "Mic": "Latter Prophets",
+    "Nam": "Latter Prophets",
     "Nah": "Latter Prophets",
     "Hab": "Latter Prophets",
     "Zep": "Latter Prophets",

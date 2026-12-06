@@ -50,10 +50,9 @@ def _load_tagnt(
             continue
         batch.append(token.as_row())
         count += 1
-        if token.strong_base == GREEK_FOCUS:
-            edition_field = fields[5] if len(fields) > 5 else ""
-            for name, displacement in parse_editions(edition_field):
-                editions.append((name, displacement, token.occ_key))
+        edition_field = fields[5] if len(fields) > 5 else ""
+        for name, displacement in parse_editions(edition_field):
+            editions.append((name, displacement, token.occ_key))
         if token.strong_base != GREEK_FOCUS:
             variant = parse_variant(record, line)
             if variant is not None and variant.strong_base == GREEK_FOCUS:

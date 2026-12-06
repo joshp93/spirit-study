@@ -12,6 +12,7 @@ from spirit_study.text.refs import RecordId, corpus_section
 SURFACE_AND_TRANSLITERATION = re.compile(r"^(?P<surface>.+?)\s*\((?P<translit>[^)]*)\)$")
 EDITION_ITEM = re.compile(r"(?P<name>[A-Za-z0-9]+)(?P<displacement>[»«]\d+)?")
 EDITION_LIST = re.compile(r"in:\s*([A-Za-z0-9+»« ]+)")
+KNOWN_EDITIONS = frozenset({"NA27", "NA28", "TR", "Tyn", "Treg", "SBL", "Byz", "WH"})
 
 
 def split_surface(text: str) -> tuple[str, str | None]:
@@ -27,7 +28,7 @@ def parse_editions(field: str) -> list[tuple[str, str | None]]:
     editions: list[tuple[str, str | None]] = []
     for item in field.split("+"):
         match = EDITION_ITEM.fullmatch(item.strip())
-        if match is not None:
+        if match is not None and match.group("name") in KNOWN_EDITIONS:
             editions.append((match.group("name"), match.group("displacement")))
     return editions
 

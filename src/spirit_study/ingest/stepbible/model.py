@@ -38,6 +38,13 @@ class ParsedToken:
             f"#{self.word:02d}:{self.text_type}"
         )
 
+    @property
+    def ref_org(self) -> str:
+        """Return the Hebrew/org reference, which is the primary reference for Greek."""
+        if self.corpus == "hebrew_ot" and self.ref_alt:
+            return f"{self.book}.{self.ref_alt}"
+        return self.ref
+
     def as_row(self) -> tuple[object, ...]:
         """Return the tuple expected by the token insert statement."""
         return (
@@ -49,6 +56,7 @@ class ParsedToken:
             self.word,
             self.ref,
             self.ref_alt,
+            self.ref_org,
             self.surface,
             self.normalized,
             self.transliteration,

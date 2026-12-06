@@ -29,7 +29,12 @@ def verify_counts(connection: sqlite3.Connection) -> tuple[dict[str, int], list[
         NT_BASES,
     ).fetchone()[0]
     sbl = connection.execute(
-        "SELECT COUNT(*) FROM edition_membership WHERE edition = 'SBL'"
+        """
+        SELECT COUNT(*)
+        FROM edition_membership em JOIN token t ON t.id = em.token_id
+        WHERE em.edition = 'SBL' AND t.strong_base = ?
+        """,
+        NT_BASES,
     ).fetchone()[0]
     variants = connection.execute(
         "SELECT COUNT(*) FROM variant_reading WHERE strong_base = 'G4151'"

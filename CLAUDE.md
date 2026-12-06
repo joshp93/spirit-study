@@ -2,13 +2,21 @@
 
 ## What this is
 
-A learning project: the same agent pipeline implemented under six orchestration frameworks so they can
-be compared. The spine is written once; drivers differ only in control flow.
+A learning project: the same agent pipeline implemented under five orchestration drivers so they can
+be compared, with AG2 providing the shared consultation service rather than a sixth driver. The spine
+is written once; drivers differ only in control flow.
 
 ## Commands
 
 - `uv sync --extra dev` — install
 - `uv run ss --help` — CLI
+- `uv run ss prepare-run --out runs/<id> --approve` — freeze a run
+- `uv run ss run --driver fake --run runs/<id>` — offline driver
+- `uv run ss assemble --run runs/<id>` — validate `result.json`
+- `uv run ss ask --run runs/<id> --question "..."` — raise a consultation question
+- `uv run ss consult serve --run runs/<id> --runner fake` — offline panel
+- `uv run --python 3.13 --extra ag2 ss consult serve --run runs/<id> --runner ag2` — AG2 panel
+- `uv run ss mcp serve --run runs/<id> --transport stdio` — MCP tools
 - `uv run pytest` — tests
 - `uv run ruff check .` — lint
 - `uv run ruff format .` — format

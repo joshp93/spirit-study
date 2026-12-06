@@ -1,20 +1,22 @@
+# Prices are USD per million tokens. DeepSeek uses the peak cache-miss rate as a
+# conservative upper bound: off-peak is half, and cache hits are much cheaper.
 profiles:
   deepseek-flash:
     provider: openai_compat
     base_url: https://api.deepseek.com/v1
     model: deepseek-flash
     api_key_env: DEEPSEEK_API_KEY
-    context_window: 128000
-    input_price_per_mtok: 0.0
-    output_price_per_mtok: 0.0
+    context_window: 1000000
+    input_price_per_mtok: 0.30
+    output_price_per_mtok: 1.20
   deepseek-pro:
     provider: openai_compat
     base_url: https://api.deepseek.com/v1
     model: deepseek-v4-pro
     api_key_env: DEEPSEEK_API_KEY
-    context_window: 128000
-    input_price_per_mtok: 0.0
-    output_price_per_mtok: 0.0
+    context_window: 1000000
+    input_price_per_mtok: 1.32
+    output_price_per_mtok: 3.96
   gemini-flash:
     provider: openai_compat
     base_url: https://generativelanguage.googleapis.com/v1beta/openai/
@@ -23,3 +25,27 @@ profiles:
     context_window: 1000000
     input_price_per_mtok: 0.75
     output_price_per_mtok: 3.75
+  qwen-max:
+    provider: openai_compat
+    base_url: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+    model: qwen3.8-max
+    api_key_env: DASHSCOPE_API_KEY
+    context_window: 1000000
+    input_price_per_mtok: 2.0
+    output_price_per_mtok: 6.0
+    extra_body:
+      enable_thinking: false
+
+# Roles are read at run time. Change the assignment here; no code edits are needed.
+# For the staged rollout, point every role at deepseek-flash/deepseek-pro first,
+# then move verification to gemini-flash, then devil_advocate to qwen-max.
+roles:
+  analyst: deepseek-flash
+  synthesis: deepseek-pro
+  verification: gemini-flash
+  devil_advocate: qwen-max
+  panel:
+    - deepseek-pro
+    - gemini-flash
+    - qwen-max
+  writer: deepseek-pro

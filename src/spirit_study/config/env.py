@@ -21,6 +21,8 @@ class Settings:
     openrouter_api_key: str | None
     deepseek_base_url: str
     gemini_base_url: str
+    dashscope_api_key: str | None = None
+    dashscope_base_url: str | None = None
 
 
 def read_dotenv(path: Path) -> dict[str, str]:
@@ -50,4 +52,6 @@ def load_settings(root: Path | None = None) -> Settings:
         openrouter_api_key=get("OPENROUTER_API_KEY"),
         deepseek_base_url=get("DEEPSEEK_BASE_URL") or DEFAULT_DEEPSEEK_BASE_URL,
         gemini_base_url=get("GEMINI_BASE_URL") or DEFAULT_GEMINI_BASE_URL,
+        dashscope_api_key=get("DASHSCOPE_API_KEY") or get("QWEN_API_KEY"),
+        dashscope_base_url=get("DASHSCOPE_BASE_URL") or get("QWEN_BASE_URL"),
     )

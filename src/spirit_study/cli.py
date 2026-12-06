@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import sys
+import webbrowser
+from pathlib import Path
+from typing import Annotated
 
 import typer
 from rich.console import Console
@@ -10,6 +13,7 @@ from rich.console import Console
 from spirit_study import __version__
 from spirit_study.config.env import load_settings
 from spirit_study.config.registry import load_profiles
+from spirit_study.contracts.llm import LLMClient
 
 
 def _configure_stdout() -> None:
@@ -30,10 +34,40 @@ app = typer.Typer(
 console = Console()
 
 
-def _pending(command: str) -> None:
-    """Report that a command is not implemented yet."""
-    console.print(f"[yellow]{command} is not implemented yet[/yellow]")
-    raise typer.Exit(code=1)
+def _select_llm(choice: str, driver: str) -> LLMClient:
+    """Return the LLM client for one run.
+
+    Args:
+        choice: ``auto``, ``fake`` or ``live``.
+        driver: Driver name, used to resolve ``auto``.
+
+    Returns:
+        A deterministic fake client or the live OpenAI-compatible client.
+    """
+    from spirit_study.pipeline.fake import FakeLLM
+
+    if choice == "fake" or (choice == "auto" and driver == "fake"):
+        return FakeLLM()
+    from spirit_study.llm.openai_compat import OpenAICompatibleClient
+
+    return OpenAICompatibleClient()
+
+
+def _flag(value: bool | None) -> str:
+    """Render a tri-state capability as a short label."""
+    if value is None:
+        return "-"
+    return "yes" if value else "no"
+
+
+def _short_issue(error: str | None, limit: int = 60) -> str:
+    """Flatten and truncate a provider error for a table cell."""
+    if not error:
+        return ""
+    single_line = " ".join(error.split())
+    if len(single_line) <= limit:
+        return single_line
+    return f"{single_line[: limit - 1]}…"
 
 
 @app.command()
@@ -53,15 +87,35 @@ def profiles() -> None:
 
 
 @app.command()
-def fetch() -> None:
+def fetch(
+    stepbible_only: bool = typer.Option(
+        False, "--stepbible-only", help="Skip witnesses and versification."
+    ),
+) -> None:
     """Download corpus sources into data/raw."""
-    from spirit_study.ingest.download import fetch_stepbible
+    from spirit_study.ingest.download import (
+        fetch_cntr,
+        fetch_dss,
+        fetch_stepbible,
+        fetch_versification,
+    )
 
-    records = fetch_stepbible()
-    for record in records:
-        megabytes = int(record["bytes"]) / 1_048_576
-        console.print(f"{record['name']:<70} {megabytes:6.1f} MB  {record['sha256'][:12]}")
-    console.print(f"[green]downloaded {len(records)} files[/green]")
+    groups = [("STEPBible", fetch_stepbible)]
+    if not stepbible_only:
+        groups.extend(
+            [
+                ("CNTR", fetch_cntr),
+                ("DSS", fetch_dss),
+                ("versification", fetch_versification),
+            ]
+        )
+    total = 0
+    for label, fetcher in groups:
+        with console.status(f"fetching {label}..."):
+            records = fetcher()
+        total += len(records)
+        console.print(f"{label:<14} {len(records):>4} files")
+    console.print(f"[green]downloaded {total} files[/green]")
 
 
 @app.command()
@@ -75,6 +129,84 @@ def build_db() -> None:
         f"tokens: {summary['tokens']:,}  editions: {summary['editions']:,}  "
         f"variants: {summary['variants']}"
     )
+
+
+@app.command()
+def macula() -> None:
+    """Ingest Macula clause trees from downloaded lowfat XML."""
+    from spirit_study.config.paths import raw_dir
+    from spirit_study.ingest.syntax.macula import ingest_macula
+    from spirit_study.store.db import connect
+
+    base = raw_dir() / "macula"
+    connection = connect()
+    with console.status("parsing Macula..."):
+        totals = ingest_macula(connection, base / "greek", base / "hebrew")
+    console.print(
+        f"tokens: {totals['tokens']:,}  clauses: {totals['clauses']:,}  "
+        f"sentences: {totals['sentences']:,}"
+    )
+
+
+@app.command()
+def web() -> None:
+    """Ingest the World English Bible from USFM."""
+    from spirit_study.config.paths import raw_dir
+    from spirit_study.ingest.translations.web import ingest_web
+    from spirit_study.store.db import connect
+
+    usfm = raw_dir() / "web" / "usfm"
+    if not usfm.exists():
+        console.print("[red]WEB USFM not found; download eng-web_usfm.zip first[/red]")
+        raise typer.Exit(code=1)
+    with console.status("parsing WEB..."):
+        totals = ingest_web(connect(), usfm)
+    console.print(f"files: {totals['files']}  verses: {totals['verses']:,}")
+
+
+@app.command()
+def contexts(
+    min_tokens: int = typer.Option(120, "--min-tokens"),
+    max_tokens: int = typer.Option(600, "--max-tokens"),
+) -> None:
+    """Map occurrences to clauses and build clause-unit passages."""
+    from spirit_study.context.windows import (
+        WindowConfig,
+        build_passages,
+        map_focus_occurrences,
+    )
+    from spirit_study.store.db import connect
+
+    connection = connect()
+    with console.status("aligning occurrences..."):
+        mapped = map_focus_occurrences(connection)
+    from spirit_study.context.packing import pack_summary
+
+    config = WindowConfig(min_tokens=min_tokens, max_tokens=max_tokens)
+    with console.status("building passages..."):
+        stats = build_passages(connection, config)
+    console.print(f"alignment: {mapped}")
+    console.print(f"passages: {stats}")
+    console.print(f"packs: {pack_summary(connection)}")
+
+
+@app.command()
+def ui(
+    output: Annotated[
+        Path, typer.Option("--output")
+    ] = Path("reports/context-review.html"),
+) -> None:
+    """Generate a self-contained HTML review of the context data."""
+    from spirit_study.report.review import generate_review
+    from spirit_study.store.db import connect
+
+    result = generate_review(connect(), output)
+    megabytes = int(result["bytes"]) / 1_048_576
+    console.print(
+        f"wrote {result['path']} · {result['occurrences']} occurrences · "
+        f"{result['passages']} passages · {megabytes:.1f} MB"
+    )
+    webbrowser.open(Path(result["path"]).resolve().as_uri())
 
 
 @app.command()
@@ -106,27 +238,614 @@ def counts() -> None:
 
 
 @app.command()
-def prepare_run() -> None:
-    """Prepare a run directory from an approved lexeme spec."""
-    _pending("prepare-run")
+def editions() -> None:
+    """Reconstruct per-edition word readings from the TAGNT membership flags."""
+    from spirit_study.ingest.stepbible.editions import (
+        build_edition_readings,
+        edition_summary,
+    )
+    from spirit_study.store.db import connect
+
+    connection = connect()
+    with console.status("reconstructing editions..."):
+        stats = build_edition_readings(connection)
+    console.print(f"rows: {stats['rows']:,}  verses: {stats['verses']:,}")
+    for row in edition_summary(connection):
+        console.print(
+            f"{row['edition']:<8} present: {row['present']:>4}  "
+            f"variant-only: {row['variant_only']:>2}"
+        )
 
 
 @app.command()
-def run() -> None:
+def versification() -> None:
+    """Load the Copenhagen Alliance English-to-Hebrew versification map."""
+    from spirit_study.config.paths import raw_dir
+    from spirit_study.ingest.versification import ingest_versification
+    from spirit_study.store.db import connect
+
+    directory = raw_dir() / "versification"
+    if not (directory / "eng.json").exists():
+        console.print("[red]versification data missing; run `ss fetch` first[/red]")
+        raise typer.Exit(code=1)
+    with console.status("loading versification..."):
+        stats = ingest_versification(connect(), directory)
+    console.print(f"mappings: {stats['mappings']:,}")
+
+
+@app.command()
+def witnesses(
+    min_confidence: float = typer.Option(
+        0.5, "--min-confidence", help="Minimum alignment confidence to keep."
+    ),
+) -> None:
+    """Ingest early witnesses, build coverage and align them to the base spine."""
+    from spirit_study.config.paths import raw_dir
+    from spirit_study.context.witnesses import (
+        align_witnesses,
+        build_coverage,
+        clear_witness_data,
+        confidence_histogram,
+        ingest_cntr,
+        ingest_dss,
+        load_variant_verses,
+        register_sources,
+    )
+    from spirit_study.store.db import connect
+
+    connection = connect()
+    clear_witness_data(connection)
+    register_sources(connection)
+    cntr_dir = raw_dir() / "cntr" / "transcriptions"
+    dss_dir = raw_dir() / "dss"
+    if cntr_dir.exists():
+        with console.status("ingesting CNTR transcriptions..."):
+            cntr = ingest_cntr(connection, cntr_dir)
+        console.print(
+            f"CNTR: {cntr['files']} files  {cntr['verses']:,} verses  "
+            f"{cntr['tokens']:,} words  {cntr['focus_tokens']:,} focus-verse words"
+        )
+    else:
+        console.print("[yellow]CNTR transcriptions missing; run `ss fetch`[/yellow]")
+    if dss_dir.exists():
+        with console.status("ingesting Dead Sea Scrolls..."):
+            dss = ingest_dss(connection, dss_dir)
+        console.print(
+            f"DSS: {dss['scrolls']} scrolls  {dss['verses']:,} verses  "
+            f"{dss['tokens']:,} words  {dss['focus_tokens']:,} focus-verse words"
+        )
+    else:
+        console.print("[yellow]DSS features missing; run `ss fetch`[/yellow]")
+    with console.status("building coverage..."):
+        coverage = build_coverage(connection)
+    load_variant_verses(connection)
+    with console.status("aligning witnesses..."):
+        aligned = align_witnesses(connection, min_confidence=min_confidence)
+    console.print(f"coverage rows: {coverage['rows']:,}")
+    console.print(
+        f"alignment: {aligned['aligned']:,} aligned  {aligned['gap']:,} gaps  "
+        f"{aligned['excluded']:,} excluded  {aligned['lacuna']:,} lacunae  "
+        f"{aligned['not_covered']:,} not covered"
+    )
+    console.print(
+        f"readings: {aligned['agrees']:,} agree  {aligned['variant']:,} variant  "
+        f"{aligned['absent']:,} absent  {aligned['unknown']:,} unknown"
+    )
+    for row in confidence_histogram(connection):
+        console.print(f"  confidence {row['band']}: {row['n']:,}")
+
+
+@app.command()
+def coverage(
+    book: str | None = typer.Option(None, "--book", help="Restrict to one book."),
+) -> None:
+    """Print witness coverage totals and alignment outcomes."""
+    from spirit_study.context.witnesses import (
+        confidence_histogram,
+        coverage_summary,
+        witness_summary,
+    )
+    from spirit_study.store.db import connect
+
+    connection = connect()
+    rows = coverage_summary(connection)
+    if book:
+        rows = [row for row in rows if row["book"] == book]
+    console.print("coverage by book:")
+    for row in rows:
+        console.print(
+            f"{row['book']:<5} witnesses: {row['witnesses']:>4}  "
+            f"present: {row['present']:>6}  lacunose: {row['lacunose']:>6}  "
+            f"absent: {row['absent']:>4}"
+        )
+    console.print("confidence:")
+    for row in confidence_histogram(connection):
+        console.print(f"  {row['band']}: {row['n']:,}")
+    console.print("witnesses:")
+    for row in witness_summary(connection):
+        console.print(
+            f"{row['id']:<22} verses: {row['verses']:>6}  agrees: {row['agrees']:>5}  "
+            f"variant: {row['variant']:>4}  excluded: {row['excluded']:>3}"
+        )
+
+
+@app.command()
+def prepare_run(
+    out: Annotated[Path | None, typer.Option("--out")] = None,
+    run_id: Annotated[str | None, typer.Option("--run-id")] = None,
+    spec_path: Annotated[Path | None, typer.Option("--spec")] = None,
+    token_budget: int = typer.Option(20_000, "--token-budget"),
+    seed: int = typer.Option(0, "--seed"),
+    approve: bool = typer.Option(False, "--approve", help="Approve the scope."),
+    force: bool = typer.Option(
+        False, "--force", help="Replace an existing run directory."
+    ),
+) -> None:
+    """Prepare a frozen run directory from an approved lexeme spec."""
+    import json
+    import shutil
+    import sqlite3
+
+    import yaml
+
+    from spirit_study.config.paths import runs_dir
+    from spirit_study.contracts.lexeme import LexemeSpec
+    from spirit_study.pipeline.prepare import (
+        approve as approve_spec,
+    )
+    from spirit_study.pipeline.prepare import (
+        default_spec,
+        spec_hash,
+    )
+    from spirit_study.pipeline.prepare import (
+        prepare_run as build_run,
+    )
+    from spirit_study.store.db import connect
+
+    if spec_path is not None:
+        text = spec_path.read_text(encoding="utf-8")
+        data = (
+            yaml.safe_load(text)
+            if spec_path.suffix.lower() in {".yaml", ".yml"}
+            else json.loads(text)
+        )
+        spec = LexemeSpec.model_validate(data)
+    else:
+        spec = default_spec(approved=approve)
+    if approve and not spec.approved_by_human:
+        spec = approve_spec(spec)
+    if not spec.approved_by_human:
+        console.print("[red]scope not approved; rerun with --approve[/red]")
+        raise typer.Exit(code=1)
+
+    target = out or runs_dir() / (run_id or f"spirit-v1-{spec_hash(spec)[:8]}")
+    if target.exists():
+        if not target.is_dir():
+            console.print(f"[red]{target} is not a directory[/red]")
+            raise typer.Exit(code=1)
+        if any(target.iterdir()):
+            if not force:
+                console.print(
+                    f"[red]{target} already exists; pass --force to replace it[/red]"
+                )
+                raise typer.Exit(code=1)
+            shutil.rmtree(target)
+    target.mkdir(parents=True, exist_ok=True)
+
+    connection = connect()
+    try:
+        connection.execute("SELECT 1 FROM passage LIMIT 1")
+    except sqlite3.OperationalError:
+        console.print("[red]passage table missing; run `ss contexts` first[/red]")
+        raise typer.Exit(code=1) from None
+
+    with console.status("preparing run..."):
+        manifest = build_run(
+            connection,
+            target,
+            spec,
+            token_budget=token_budget,
+            seed=seed,
+        )
+    console.print(f"run: {manifest.run_id}")
+    console.print(f"path: {target}")
+    console.print(
+        f"packs: {len(manifest.packs)}  occurrences: {manifest.occurrence_count}  "
+        f"spec: {manifest.spec_hash[:12]}  packs-hash: {manifest.packs_hash[:12]}"
+    )
+    console.print(f"prompts: {len(manifest.prompts)}")
+
+
+@app.command()
+def run(
+    driver: str = typer.Option("fake", "--driver"),
+    run_id: str = typer.Option(..., "--run"),
+    llm: str = typer.Option(
+        "auto", "--llm", help="Model client: auto, fake or live."
+    ),
+    consult: bool = typer.Option(
+        False, "--consult/--no-consult", help="Wait for consultation answers."
+    ),
+    consult_deadline: float = typer.Option(
+        0.0, "--consult-deadline", help="Seconds to wait for consultations."
+    ),
+    force: bool = typer.Option(
+        False, "--force", help="Clear the blackboard and replace result.json."
+    ),
+) -> None:
     """Execute stages 2-4 with a chosen driver."""
-    _pending("run")
+    import asyncio
+
+    from spirit_study.blackboard.store import Blackboard
+    from spirit_study.budget.ledger import BudgetExceeded
+    from spirit_study.config.paths import database_path
+    from spirit_study.contracts.driver import DriverContext
+    from spirit_study.drivers.registry import get_driver
+    from spirit_study.llm.openai_compat import ProviderError, ProviderRefusedError
+    from spirit_study.pipeline.assemble import result_content_hash, write_result
+    from spirit_study.pipeline.prepare import load_run, resolve_run_dir
+    from spirit_study.pipeline.prompts import PromptRegistry
+
+    if llm not in {"auto", "fake", "live"}:
+        console.print("[red]--llm must be auto, fake or live[/red]")
+        raise typer.Exit(code=1)
+    try:
+        runner = get_driver(driver)
+    except (KeyError, NotImplementedError) as exc:
+        message = exc.args[0] if exc.args else str(exc)
+        console.print(f"[red]{message}[/red]")
+        raise typer.Exit(code=1) from None
+
+    run_dir = resolve_run_dir(run_id)
+    if not (run_dir / "run.json").exists():
+        console.print(f"[red]no prepared run at {run_dir}[/red]")
+        raise typer.Exit(code=1)
+    result_path = run_dir / "result.json"
+    if result_path.exists() and not force:
+        console.print(
+            f"[red]{result_path} already exists; pass --force to rerun[/red]"
+        )
+        raise typer.Exit(code=1)
+
+    deadline = consult_deadline if consult_deadline > 0 else (60.0 if consult else 0.0)
+    manifest, packs = load_run(run_dir)
+    prompts = PromptRegistry(run_dir / "prompts")
+    blackboard = Blackboard(
+        run_dir / "blackboard.sqlite", run_id=manifest.run_id
+    )
+    if force:
+        blackboard.reset()
+    context = DriverContext(
+        run_id=manifest.run_id,
+        run_dir=run_dir,
+        spec=manifest.spec,
+        blackboard_path=run_dir / "blackboard.sqlite",
+        packs=packs,
+        prompts=prompts,
+        llm=_select_llm(llm, driver),
+        blackboard=blackboard,
+        seed=manifest.seed,
+        consult_deadline_seconds=deadline,
+    )
+    try:
+        with console.status(f"running driver {driver}..."):
+            result = asyncio.run(runner.run(context))
+    except ProviderRefusedError as exc:
+        console.print(f"[red]{exc}[/red]")
+        console.print(
+            "[yellow]The blackboard is preserved; rerun with --force once the "
+            "account has budget.[/yellow]"
+        )
+        raise typer.Exit(code=2) from None
+    except BudgetExceeded as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from None
+    except ProviderError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from None
+    write_result(result, result_path)
+    blackboard.close()
+    console.print(
+        f"definitions: {len(result.definitions)}  verification rounds: "
+        f"{len(result.verification_rounds)}  calls: {result.usage_total.calls}"
+    )
+    console.print(f"content hash: {result_content_hash(result)[:16]}")
+    console.print(f"result: {result_path}")
+    console.print(f"corpus db: {database_path()}")
 
 
 @app.command()
-def assemble() -> None:
-    """Validate and assemble a run's result.json."""
-    _pending("assemble")
+def assemble(
+    run_id: str = typer.Option(..., "--run"),
+) -> None:
+    """Validate a run's result.json against the corpus and blackboard."""
+    from spirit_study.blackboard.store import Blackboard
+    from spirit_study.pipeline.assemble import load_result, validate_result
+    from spirit_study.pipeline.prepare import load_run, resolve_run_dir
+    from spirit_study.store.db import connect
+
+    run_dir = resolve_run_dir(run_id)
+    result_path = run_dir / "result.json"
+    if not result_path.exists():
+        console.print(f"[red]no result.json at {result_path}[/red]")
+        raise typer.Exit(code=1)
+    manifest, _packs = load_run(run_dir)
+    result = load_result(result_path)
+    blackboard = Blackboard(
+        run_dir / "blackboard.sqlite", run_id=manifest.run_id
+    )
+    connection = connect()
+    errors = validate_result(result, connection, blackboard)
+    blackboard.close()
+    if result.run_id != manifest.run_id:
+        errors.append(
+            f"result run_id {result.run_id} does not match manifest {manifest.run_id}"
+        )
+    if result.spec.content_hash != manifest.spec.content_hash:
+        errors.append("result spec hash does not match the prepared run")
+    if errors:
+        for error in errors:
+            console.print(f"[red]{error}[/red]")
+        raise typer.Exit(code=1)
+    console.print("[green]result.json is valid[/green]")
 
 
 @app.command()
-def probe() -> None:
-    """Probe each model profile and driver for capability support."""
-    _pending("probe")
+def ask(
+    run_id: str = typer.Option(..., "--run"),
+    question: str | None = typer.Option(None, "--question"),
+    complexity: str = typer.Option("high", "--complexity"),
+    why: str = typer.Option("Human-raised question.", "--why"),
+    evidence: Annotated[
+        list[str] | None, typer.Option("--evidence")
+    ] = None,
+    disagreement: bool = typer.Option(False, "--disagreement"),
+    answer_entry: str | None = typer.Option(None, "--answer-entry"),
+    conclusion: str | None = typer.Option(None, "--conclusion"),
+    confidence: str = typer.Option("medium", "--confidence"),
+) -> None:
+    """Raise a question, or answer one, on a run's blackboard."""
+    from uuid import uuid4
+
+    from spirit_study.blackboard.store import Blackboard
+    from spirit_study.contracts.blackboard import Question
+    from spirit_study.contracts.consultation import Consultation
+    from spirit_study.contracts.finding import EvidenceRef
+    from spirit_study.pipeline.prepare import load_run, resolve_run_dir
+
+    if complexity not in {"low", "medium", "high"}:
+        console.print("[red]--complexity must be low, medium or high[/red]")
+        raise typer.Exit(code=1)
+    if confidence not in {"low", "medium", "high"}:
+        console.print("[red]--confidence must be low, medium or high[/red]")
+        raise typer.Exit(code=1)
+
+    run_dir = resolve_run_dir(run_id)
+    manifest, _packs = load_run(run_dir)
+    blackboard = Blackboard(
+        run_dir / "blackboard.sqlite", run_id=manifest.run_id
+    )
+    if answer_entry is not None:
+        if not conclusion:
+            console.print("[red]--answer-entry requires --conclusion[/red]")
+            blackboard.close()
+            raise typer.Exit(code=1)
+        entry = blackboard.get(answer_entry)
+        if entry is None or entry.kind != "question":
+            console.print(f"[red]no question entry {answer_entry}[/red]")
+            blackboard.close()
+            raise typer.Exit(code=1)
+        question_id = str(entry.payload.get("question_id", answer_entry))
+        consultation = Consultation(
+            consultation_id=f"consultation:human:{question_id}",
+            question_id=question_id,
+            participants=["human"],
+            model_profiles=["human"],
+            transcript=[],
+            conclusion=conclusion,
+            confidence=confidence,  # type: ignore[arg-type]
+            dissent=[],
+        )
+        consultation_entry = blackboard.add(
+            consultation.consultation_id,
+            "consultation",
+            "human",
+            consultation.model_dump(mode="json"),
+            parent_id=entry.entry_id,
+            model_profile="human",
+        )
+        blackboard.resolve(consultation_entry.entry_id, {})
+        blackboard.resolve(
+            entry.entry_id,
+            {"consultation_entry_id": consultation_entry.entry_id},
+        )
+        console.print(f"answered {entry.entry_id}")
+        blackboard.close()
+        return
+
+    if not question:
+        console.print("[red]provide --question, or --answer-entry with --conclusion[/red]")
+        blackboard.close()
+        raise typer.Exit(code=1)
+    question_id = f"human-{uuid4().hex[:12]}"
+    payload = Question(
+        question_id=question_id,
+        complexity=complexity,  # type: ignore[arg-type]
+        why_it_matters=why,
+        evidence_refs=[
+            EvidenceRef(kind="occurrence", ref=ref) for ref in (evidence or [])
+        ],
+        confidence=confidence,  # type: ignore[arg-type]
+        disagreement=disagreement,
+    )
+    entry = blackboard.add(
+        f"question:{question_id}",
+        "question",
+        "human",
+        payload.model_dump(mode="json"),
+    )
+    blackboard.close()
+    console.print(f"question: {entry.entry_id}")
+
+
+consult_app = typer.Typer(
+    help="Consultation service and question lifecycle.",
+    no_args_is_help=True,
+)
+app.add_typer(consult_app, name="consult")
+
+
+@consult_app.command("serve")
+def consult_serve(
+    run_id: str = typer.Option(..., "--run"),
+    runner: str = typer.Option("ag2", "--runner"),
+    max_questions: int = typer.Option(5, "--max-questions"),
+    max_turns: int = typer.Option(6, "--max-turns"),
+    max_tokens: int = typer.Option(4000, "--max-tokens"),
+    lease_seconds: int = typer.Option(120, "--lease-seconds"),
+    max_seconds: float = typer.Option(300.0, "--max-seconds"),
+    idle_seconds: float = typer.Option(5.0, "--idle-seconds"),
+    poll_seconds: float = typer.Option(0.5, "--poll-seconds"),
+) -> None:
+    """Poll a run's blackboard and answer eligible questions with the panel."""
+    from spirit_study.blackboard.store import Blackboard
+    from spirit_study.consult.ag2_panel import AG2PanelRunner
+    from spirit_study.consult.fake_panel import FakePanelRunner
+    from spirit_study.consult.policy import ConsultationPolicy
+    from spirit_study.consult.service import ConsultationService
+    from spirit_study.pipeline.prepare import load_run, resolve_run_dir
+
+    run_dir = resolve_run_dir(run_id)
+    manifest, _packs = load_run(run_dir)
+    if runner == "fake":
+        panel = FakePanelRunner()
+    elif runner == "ag2":
+        try:
+            import autogen  # noqa: F401
+        except ImportError:
+            console.print(
+                "[red]AG2 Classic is not installed. Run with Python 3.13 and the "
+                "ag2 extra: uv run --python 3.13 --extra ag2 ss consult serve ...[/red]"
+            )
+            raise typer.Exit(code=1) from None
+        panel = AG2PanelRunner()
+    else:
+        console.print("[red]--runner must be ag2 or fake[/red]")
+        raise typer.Exit(code=1)
+
+    policy = ConsultationPolicy(
+        max_questions_per_run=max_questions,
+        max_turns=max_turns,
+        max_tokens=max_tokens,
+        lease_seconds=lease_seconds,
+    )
+    blackboard = Blackboard(
+        run_dir / "blackboard.sqlite", run_id=manifest.run_id
+    )
+    service = ConsultationService(blackboard, panel, policy)
+    with console.status("consulting..."):
+        outcomes = service.run_until_idle(
+            max_seconds=max_seconds,
+            idle_seconds=idle_seconds,
+            poll_seconds=poll_seconds,
+        )
+    blackboard.close()
+    console.print(f"consultations: {len(outcomes)}")
+    for outcome in outcomes:
+        question_id = outcome.question_entry.payload.get("question_id", "")
+        console.print(
+            f"{question_id}: {outcome.result.conclusion} "
+            f"({outcome.result.confidence})"
+        )
+
+
+mcp_app = typer.Typer(
+    help="MCP server for corpus and blackboard tools.",
+    no_args_is_help=True,
+)
+app.add_typer(mcp_app, name="mcp")
+
+
+@mcp_app.command("serve")
+def mcp_serve(
+    run_id: str = typer.Option(..., "--run"),
+    transport: str = typer.Option("stdio", "--transport"),
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8766, "--port"),
+    db: Annotated[Path | None, typer.Option("--db")] = None,
+) -> None:
+    """Serve corpus queries and blackboard read/write over MCP."""
+    from spirit_study.blackboard.store import Blackboard
+    from spirit_study.config.paths import database_path
+    from spirit_study.mcp.server import McpService, serve_http, serve_stdio
+    from spirit_study.pipeline.prepare import resolve_run_dir
+
+    run_dir = resolve_run_dir(run_id)
+    blackboard = Blackboard(run_dir / "blackboard.sqlite", run_id=run_dir.name)
+    service = McpService(db or database_path(), blackboard)
+    if transport == "stdio":
+        serve_stdio(service)
+    elif transport == "http":
+        console.print(f"serving MCP on http://{host}:{port}/mcp")
+        serve_http(service, host, port)
+    else:
+        console.print("[red]--transport must be stdio or http[/red]")
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def probe(
+    all_profiles: bool = typer.Option(
+        False, "--all", help="Probe every configured profile."
+    ),
+    profile_names: Annotated[list[str] | None, typer.Option("--profile")] = None,
+    full: bool = typer.Option(
+        False, "--full", help="Also probe tool calling and streaming."
+    ),
+    out: Annotated[Path | None, typer.Option("--out")] = None,
+) -> None:
+    """Probe model endpoints and write the capability matrix."""
+    from rich.table import Table
+
+    from spirit_study.budget.probe import probe_all, write_matrix
+
+    profiles = load_profiles()
+    names = sorted(profiles) if all_profiles else list(profile_names or [])
+    if not names:
+        console.print("[red]pass --all or at least one --profile[/red]")
+        raise typer.Exit(code=1)
+    unknown = [name for name in names if name not in profiles]
+    if unknown:
+        console.print(f"[red]unknown profile(s): {', '.join(unknown)}[/red]")
+        raise typer.Exit(code=1)
+
+    matrix = probe_all(names, profiles=profiles, full=full)
+    table = Table(title="Capability matrix")
+    table.add_column("Profile")
+    table.add_column("Model")
+    table.add_column("Chat")
+    table.add_column("JSON")
+    table.add_column("Seed")
+    table.add_column("Tools")
+    table.add_column("Stream")
+    table.add_column("Latency")
+    table.add_column("Issue")
+    for item in matrix.profiles:
+        table.add_row(
+            item.profile,
+            item.model,
+            "yes" if item.chat_completions else "no",
+            _flag(item.json_mode),
+            _flag(item.seed),
+            _flag(item.tool_calling),
+            _flag(item.streaming),
+            f"{item.latency_ms} ms" if item.latency_ms is not None else "-",
+            _short_issue(item.error),
+        )
+    console.print(table)
+    output_path = out or Path("reports/capability-matrix.json")
+    write_matrix(matrix, output_path)
+    console.print(f"matrix: {output_path}")
 
 
 def main() -> None:

@@ -38,6 +38,7 @@ class Passage(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     passage_id: str
+    corpus: Literal["hebrew_ot", "greek_nt"]
     book_osis: str
     start_ref: str
     end_ref: str
@@ -45,3 +46,5 @@ class Passage(BaseModel):
     context_source: Literal["macula", "fallback"]
     text: str
     token_span: tuple[int, int] | None = None
+    token_count: int = 0
+    occurrence_ids: list[str] = Field(default_factory=list)
