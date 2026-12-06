@@ -7,9 +7,10 @@ from datetime import UTC, datetime
 
 from spirit_study.contracts.driver import DriverContext
 from spirit_study.contracts.finding import Finding
-from spirit_study.contracts.result import StageRecord, StudyResult
+from spirit_study.contracts.result import StudyResult
 from spirit_study.contracts.run import Pack
 from spirit_study.contracts.verification import Verification
+from spirit_study.drivers.result_builder import StageWindow, build_result
 from spirit_study.pipeline.stages import StageOps
 
 DEFAULT_MAX_CONCURRENCY = 3
@@ -76,45 +77,16 @@ class ScriptedDriver:
             )
         verification_done = _now()
 
-        occurrence_ids = {
-            occurrence.occ_id
-            for pack in ctx.packs
-            for occurrence in pack.occurrences
-        }
-        last_verification = verification_rounds[-1]
-        stages = [
-            StageRecord(
-                stage="analyst",
-                started_at=started,
-                finished_at=analyst_done,
-                usage=ops.usage_for("analyst"),
-            ),
-            StageRecord(
-                stage="synthesis",
-                started_at=analyst_done,
-                finished_at=verification_done,
-                usage=ops.usage_for("synthesis"),
-            ),
-            StageRecord(
-                stage="verification",
-                started_at=synthesis_done,
-                finished_at=verification_done,
-                usage=ops.usage_for("verification"),
-            ),
-        ]
-        return StudyResult(
-            run_id=ctx.run_id,
-            driver=self.name,
-            spec=ctx.spec,
-            occurrence_count=len(occurrence_ids),
-            definitions=[definition],
-            verification_rounds=verification_rounds,
-            unresolved_disputes=(
-                list(last_verification.blocking_issues) + unresolved
-            ),
-            stages=stages,
-            usage_total=ops.usage,
-            human_reviewed=False,
+        return build_result(
+            ctx,
+            self.name,
+            ops,
+            definition,
+            verification_rounds,
+            unresolved,
+            analyst=StageWindow(started, analyst_done),
+            synthesis=StageWindow(analyst_done, verification_done),
+            verification=StageWindow(synthesis_done, verification_done),
         )
 
     async def _analyse(self, ops: StageOps, ctx: DriverContext) -> list[Finding]:

@@ -11,7 +11,10 @@ is written once; drivers differ only in control flow.
 - `uv sync --extra dev` — install
 - `uv run ss --help` — CLI
 - `uv run ss prepare-run --out runs/<id> --approve` — freeze a run
-- `uv run ss run --driver fake --run runs/<id>` — offline driver
+- `uv run ss run --driver fake --run runs/<id>` — offline fixture driver
+- `uv run ss run --driver scripted|langgraph --llm fake --run runs/<id>` — offline drivers
+- `UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 --extra crewai ss run --driver crewai --llm fake --run runs/<id>` — CrewAI driver
+- `uv run ss run --driver openhands|temporal --run runs/<id>` — live Docker / server paths
 - `uv run ss assemble --run runs/<id>` — validate `result.json`
 - `uv run ss ask --run runs/<id> --question "..."` — raise a consultation question
 - `uv run ss consult serve --run runs/<id> --runner fake` — offline panel

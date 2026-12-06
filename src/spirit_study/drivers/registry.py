@@ -33,6 +33,28 @@ def get_driver(name: str) -> StudyDriver:
         from spirit_study.drivers.scripted_driver.runner import ScriptedDriver
 
         return ScriptedDriver()
+    if name == "langgraph":
+        from spirit_study.drivers.langgraph_driver import LangGraphDriver
+
+        return LangGraphDriver()
+    if name == "crewai":
+        try:
+            from spirit_study.drivers.crewai_driver import CrewAIDriver
+        except ImportError as exc:
+            raise NotImplementedError(
+                "driver 'crewai' requires Python 3.13 and the crewai extra: "
+                "UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 "
+                "--extra crewai ss run --driver crewai ..."
+            ) from exc
+        return CrewAIDriver()
+    if name == "openhands":
+        from spirit_study.drivers.openhands_driver import OpenHandsDriver
+
+        return OpenHandsDriver()
+    if name == "temporal":
+        from spirit_study.drivers.temporal_driver import TemporalDriver
+
+        return TemporalDriver()
     if name in DRIVER_NAMES:
         raise NotImplementedError(f"driver {name!r} is not implemented yet")
     raise KeyError(

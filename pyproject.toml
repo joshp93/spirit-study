@@ -21,6 +21,15 @@ dev = [
 ag2 = [
     "ag2[openai]>=0.14,<0.15; python_version < '3.14'",
 ]
+crewai = [
+    "crewai>=1.15,<2; python_version < '3.14'",
+]
+langgraph = [
+    "langgraph>=1.2,<2",
+]
+temporal = [
+    "temporalio>=1.37,<2",
+]
 
 [project.scripts]
 ss = "spirit_study.cli:main"

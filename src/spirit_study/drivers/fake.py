@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from spirit_study.contracts.driver import DriverContext
-from spirit_study.contracts.result import StageRecord, StudyResult
+from spirit_study.contracts.result import StudyResult
+from spirit_study.drivers.result_builder import StageWindow, build_result
 from spirit_study.pipeline.stages import StageOps
 
 
@@ -35,40 +36,14 @@ class FakeDriver:
         verification = ops.verify(definition, findings, 1)
         verification_done = _now()
 
-        occurrence_ids = {
-            occurrence.occ_id
-            for pack in ctx.packs
-            for occurrence in pack.occurrences
-        }
-        stages = [
-            StageRecord(
-                stage="analyst",
-                started_at=started,
-                finished_at=analyst_done,
-                usage=ops.usage_for("analyst"),
-            ),
-            StageRecord(
-                stage="synthesis",
-                started_at=analyst_done,
-                finished_at=synthesis_done,
-                usage=ops.usage_for("synthesis"),
-            ),
-            StageRecord(
-                stage="verification",
-                started_at=synthesis_done,
-                finished_at=verification_done,
-                usage=ops.usage_for("verification"),
-            ),
-        ]
-        return StudyResult(
-            run_id=ctx.run_id,
-            driver=self.name,
-            spec=ctx.spec,
-            occurrence_count=len(occurrence_ids),
-            definitions=[definition],
-            verification_rounds=[verification],
-            unresolved_disputes=list(verification.blocking_issues) + unresolved,
-            stages=stages,
-            usage_total=ops.usage,
-            human_reviewed=False,
+        return build_result(
+            ctx,
+            self.name,
+            ops,
+            definition,
+            [verification],
+            unresolved,
+            analyst=StageWindow(started, analyst_done),
+            synthesis=StageWindow(analyst_done, synthesis_done),
+            verification=StageWindow(synthesis_done, verification_done),
         )

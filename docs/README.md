@@ -90,8 +90,7 @@ CrewAI, OpenHands and Temporal — with AG2 providing a shared consultation serv
 - Pydantic contracts; SQLite corpus with WAL
 - STEPBible TAHOT/TAGNT, Macula clause trees, World English Bible
 - Clause-unit context windows and deterministic packing
-- Five orchestration drivers sharing one spine; fake and scripted are implemented, LangGraph,
-  CrewAI, OpenHands and Temporal are next
+- Five orchestration drivers sharing one spine, all implemented and parity-tested
 - Blackboard as the source of truth, with an async AG2 consultation service
 - Metered model calls, optional local caps and a live capability probe
 
@@ -100,6 +99,9 @@ CrewAI, OpenHands and Temporal — with AG2 providing a shared consultation serv
 ```powershell
 uv sync --extra dev
 uv run ss --help
+
+# CrewAI is Python 3.13 only; keep it in a separate environment
+UV_PROJECT_ENVIRONMENT=.venv313 uv sync --python 3.13 --extra dev --extra crewai
 ```
 
 Model credentials are read from the environment or a local `.env`:
@@ -155,7 +157,14 @@ uv run ss ui             # generate and open reports/context-review.html
 uv run ss prepare-run --out runs/test-offline --approve
 uv run ss run --driver fake --run runs/test-offline
 uv run ss run --driver scripted --llm fake --run runs/test-offline --force
+uv run ss run --driver langgraph --llm fake --run runs/test-offline --force
+UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 --extra crewai `
+  ss run --driver crewai --llm fake --run runs/test-offline --force
 uv run ss assemble --run runs/test-offline
+
+# OpenHands needs Docker; Temporal needs the server on localhost:7233
+uv run ss run --driver openhands --run runs/test-offline --force
+uv run ss run --driver temporal --run runs/test-offline --force
 
 # One live call per profile, then the full capability matrix
 uv run ss probe --all

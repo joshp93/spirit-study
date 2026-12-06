@@ -17,9 +17,19 @@ The baseline has **five drivers**:
 **AG2 is not a baseline driver.** It is the shared consultation service (P5) and the final
 panel (P14). The rationale is in [AG2: service, not driver](#ag2-service-not-driver).
 
-**Status:** `fake` (the offline fixture) and `scripted` are implemented. `langgraph`,
-`crewai`, `openhands` and `temporal` are planned for Wave 2 and must pass the same parity
-test before they count as complete.
+**Status:** all five drivers are implemented and pass the same parity test, plus the `fake`
+fixture. LangGraph and Temporal use the default Python 3.14 environment; CrewAI uses
+`.venv313` under Python 3.13. OpenHands runs its tests against an in-process fake runtime;
+the live container path is documented in `infra/openhands/`.
+
+| Driver | Tests | Environment |
+|---|---:|---|
+| Fake | parity fixture | 3.14 |
+| Scripted | parity fixture | 3.14 |
+| LangGraph | 6 | 3.14 |
+| CrewAI | 4 | 3.13 (`UV_PROJECT_ENVIRONMENT=.venv313`) |
+| OpenHands | 6 | 3.14 |
+| Temporal | 4 | 3.14, in-memory test server |
 
 ## The invariant
 
@@ -61,8 +71,10 @@ defects; otherwise the run ends.
 the durable record.
 
 **What it teaches.** The baseline. Every later driver is compared against this cost, latency
-and reliability. `tests/unit/test_driver_parity.py` asserts that the fake and scripted drivers
-produce the same research content; each new driver is added to that test.
+and reliability. `tests/unit/test_driver_parity.py` runs every driver importable in the
+current environment against the same frozen packs with `FakeLLM`; under 3.14 that is fake,
+scripted, LangGraph, OpenHands and Temporal, and under 3.13 it is fake, scripted, OpenHands
+and CrewAI.
 
 ## LangGraph driver — explicit graph and checkpoints
 
@@ -79,8 +91,14 @@ to `revise` (back to synthesis) or `end`, based on blocking issues and the round
 the typed state after each node, so a run can resume from the last completed node instead of
 starting over.
 
-**What it teaches.** Explicit state, fan-out, conditional loops and checkpointing. It should
-produce the same artefacts as the scripted driver.
+**Implementation.** `drivers/langgraph_driver/` uses a `Command(goto=[Send(...)])` fan-out,
+`InMemorySaver` with a serializer registered for the project contracts, and a `finalize` node
+that snapshots stage usage for `build_result`. The checkpointer is per driver instance;
+cross-process resume needs a shared saver. A mid-run resume records only the usage of calls
+made after the resume.
+
+**What it teaches.** Explicit state, fan-out, conditional loops and checkpointing. It produces
+the same artefacts as the scripted driver.
 
 ## CrewAI driver — roles, tasks and a crew
 
@@ -98,8 +116,15 @@ synthesiser's private reasoning.
 **Concurrency and persistence.** CrewAI's async tasks and task-context dependencies; the
 blackboard remains the source of truth. This driver runs under Python 3.13.
 
+**Implementation.** `drivers/crewai_driver/` uses two crews: an analysis crew with one async
+task per pack plus a consultation coordinator, and a synthesis/verification crew. A
+deterministic `BaseLLM` adapter emits exactly one tool call per turn, so CrewAI adds no
+unaccounted provider calls; every stage call goes through `StageOps`. Findings are flattened
+in pack order. The test module skips itself under Python 3.14.
+
 **What it teaches.** How much the role/task metaphor adds over plain code, and where its
-abstractions leak.
+abstractions leak. CrewAI starts one thread per async task, so there is no semaphore cap
+equivalent to the scripted driver.
 
 ## OpenHands driver — sandboxed tool-using agent
 
@@ -109,15 +134,21 @@ and blackboard tools: `corpus_counts`, `search_occurrences`, `get_passage`, `get
 `get_readings`, and `blackboard_add`/`blackboard_list`. It reads a pack, queries the corpus
 through MCP and writes findings back through MCP.
 
-**Synthesis.** A separate OpenHands session with DeepSeek Pro reads the blackboard and writes
-the definition.
-
-**Verification.** A separate session with Gemini Flash checks it. The driver must not let one
-agent verify its own synthesis.
+**Synthesis and verification.** The host driver reads the findings the container wrote and
+calls the same `StageOps.synthesise` and `StageOps.verify` as every other driver. That keeps
+the comparison about how the analysis work was orchestrated, not about a second model stack.
 
 **Concurrency and persistence.** OpenHands may delegate packs to sub-sessions where supported;
 otherwise it processes them sequentially. The container never bind-mounts SQLite; MCP is the
 boundary. `ss assemble` validates the final `result.json`.
+
+**Implementation.** `drivers/openhands_driver/` starts a `ThreadingHTTPServer` MCP endpoint on
+an ephemeral port, hands its URL to an injectable runtime, then collects findings from the
+blackboard. `mcp_public_host` separates the bind address (`0.0.0.0`) from the URL the
+container receives (`host.docker.internal`). Tests use `FakeRuntime`, which posts findings
+through the real MCP HTTP path. A live run still needs Docker, a pinned image, OpenHands MCP
+registration and `LLM_API_KEY`; container-side analyst usage is not yet imported into the host
+ledger, so live analyst usage reads zero.
 
 **What it teaches.** How a general autonomous agent behaves when the corpus and blackboard are
 exposed as tools, and what autonomy costs in reproducibility and cost.
@@ -134,9 +165,15 @@ to the blackboard and returns it. Temporal persists the activity result in workf
 timer and round counter.
 
 **Concurrency and persistence.** A worker executes activities from a task queue. Temporal
-handles retries, timeouts and resumption. Kill the worker mid-run and the workflow resumes from
-the last completed activity without repeating it. Blackboard writes must be idempotent because
-an activity may retry.
+handles retries, timeouts and resumption. The in-memory time-skipping test server exercises
+the workflow and a history replay; a live kill-and-resume needs the Temporal server on
+`localhost:7233`. Blackboard writes are not yet idempotent, so an activity retry after a
+successful write but a lost response can collide on the deterministic entry ID.
+
+**Implementation.** `drivers/temporal_driver/` separates `StudyWorkflow`, the activities,
+worker construction and the driver runner. Activity inputs and outputs are JSON TypedDicts;
+each activity rebuilds `StageOps` from a run config and returns its usage. The driver seeds a
+`BudgetLedger` from the workflow result and assembles through `build_result`.
 
 **What it teaches.** Durable execution and crash recovery. It is the only driver whose value is
 measured by killing the worker and watching it resume.
@@ -198,6 +235,7 @@ verification target that does not exist. That is the parity gate.
 
 ## Status
 
-P4 provides the prepared-run boundary, the blackboard, the fake driver and the MCP server.
-The five drivers are implemented in P7–P12, excluding the retired P10. AG2 remains the
-consultation service (P5) and the final panel (P14).
+All five drivers are implemented and parity-tested. LangGraph and Temporal run in the default
+environment; CrewAI runs under 3.13 in `.venv313`. The live OpenHands container and live
+Temporal server paths are documented but not exercised because Docker is stopped. AG2 remains
+the consultation service (P5) and the final panel (P14).

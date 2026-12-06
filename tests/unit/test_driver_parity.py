@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import sqlite3
 from pathlib import Path
 
@@ -15,7 +16,47 @@ from spirit_study.pipeline.fake import FakeLLM
 from spirit_study.pipeline.prepare import default_spec
 from spirit_study.pipeline.prompts import PromptRegistry
 
-IMPLEMENTED_DRIVERS = ("fake", "scripted")
+OPTIONAL_DRIVERS = (
+    ("langgraph", "spirit_study.drivers.langgraph_driver"),
+    ("crewai", "spirit_study.drivers.crewai_driver"),
+    ("openhands", "spirit_study.drivers.openhands_driver"),
+    ("temporal", "spirit_study.drivers.temporal_driver"),
+)
+
+
+def available_drivers_for_parity() -> tuple[str, ...]:
+    """Return the drivers importable in this environment."""
+    names = ["fake", "scripted"]
+    for name, module in OPTIONAL_DRIVERS:
+        try:
+            importlib.import_module(module)
+        except ImportError:
+            continue
+        names.append(name)
+    return tuple(names)
+
+
+async def run_driver(name: str, ctx: DriverContext, tmp_path: Path):
+    """Run one driver with offline runtimes where the live path needs them."""
+    if name == "openhands":
+        from spirit_study.drivers.openhands_driver import (
+            FakeRuntime,
+            OpenHandsDriver,
+        )
+
+        driver = OpenHandsDriver(
+            FakeRuntime(), corpus_path=tmp_path / "corpus.sqlite"
+        )
+        return await driver.run(ctx)
+    if name == "temporal":
+        from temporalio.testing import WorkflowEnvironment
+
+        from spirit_study.drivers.temporal_driver import TemporalDriver
+
+        async with await WorkflowEnvironment.start_time_skipping() as env:
+            driver = TemporalDriver(client_factory=lambda: env.client)
+            return await driver.run(ctx)
+    return await get_driver(name).run(ctx)
 
 
 def make_pack(pack_id: str, occ_id: str) -> Pack:
@@ -88,22 +129,19 @@ def corpus_connection() -> sqlite3.Connection:
     return connection
 
 
-def test_every_implemented_driver_shares_the_same_research_content(
-    tmp_path: Path,
-) -> None:
+async def compare_all_drivers(tmp_path: Path) -> None:
+    """Run every importable driver and compare their research content."""
+    names = available_drivers_for_parity()
     packs = [make_pack("pack-001", "occ-1"), make_pack("pack-002", "occ-2")]
     spec = default_spec(approved=True)
     contents: dict[str, object] = {}
     counts: dict[str, tuple[int, int]] = {}
     drivers: dict[str, str] = {}
 
-    for name in IMPLEMENTED_DRIVERS:
+    for name in names:
         board = Blackboard(tmp_path / f"{name}.sqlite", run_id="run-1")
-        result = asyncio.run(
-            get_driver(name).run(
-                make_context(tmp_path, board, packs, spec=spec)
-            )
-        )
+        context = make_context(tmp_path, board, packs, spec=spec)
+        result = await run_driver(name, context, tmp_path)
         assert validate_result(result, corpus_connection(), board) == []
         contents[name] = result.model_dump(
             mode="json", exclude={"driver", "stages"}
@@ -115,8 +153,14 @@ def test_every_implemented_driver_shares_the_same_research_content(
         drivers[name] = result.driver
         board.close()
 
-    baseline = contents[IMPLEMENTED_DRIVERS[0]]
-    for name in IMPLEMENTED_DRIVERS[1:]:
+    baseline = contents[names[0]]
+    for name in names[1:]:
         assert contents[name] == baseline
     assert len(set(counts.values())) == 1
-    assert set(drivers.values()) == set(IMPLEMENTED_DRIVERS)
+    assert set(drivers.values()) == set(names)
+
+
+def test_every_implemented_driver_shares_the_same_research_content(
+    tmp_path: Path,
+) -> None:
+    asyncio.run(compare_all_drivers(tmp_path))

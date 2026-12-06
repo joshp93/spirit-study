@@ -11,6 +11,9 @@ finding is a blackboard entry, synthesis reads the board, verification checks th
 uv run ss prepare-run --out runs/test-offline --approve
 uv run ss run --driver fake --run runs/test-offline
 uv run ss run --driver scripted --llm fake --run runs/test-offline --force
+uv run ss run --driver langgraph --llm fake --run runs/test-offline --force
+UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 --extra crewai `
+  ss run --driver crewai --llm fake --run runs/test-offline --force
 uv run ss assemble --run runs/test-offline
 ```
 
@@ -139,9 +142,15 @@ the prompt; the revision is written to a separate blackboard entry.
 driver. Use `--llm fake` to exercise the scripted control flow without network calls, or
 `--llm live` to run the real ensemble.
 
-The parity test runs both drivers against the same fake LLM and asserts that definitions,
-verification rounds and usage are identical, excluding only the driver name and stage timings.
+The parity test runs every driver importable in the current environment against the same fake
+LLM and asserts that definitions, verification rounds and usage are identical, excluding only
+the driver name and stage timings. Under Python 3.14 it covers fake, scripted, LangGraph,
+OpenHands and Temporal; under Python 3.13 it covers fake, scripted, OpenHands and CrewAI.
 A live call is metered by the same path; see [Budget and probe](BUDGET.md).
+
+OpenHands needs Docker for a real runtime; its tests inject `FakeRuntime` and exercise the real
+MCP HTTP boundary. Temporal needs the server on `localhost:7233` for a live run; its tests use
+the in-memory time-skipping server and a replay check.
 
 ## Consultation
 
@@ -175,6 +184,12 @@ The P4–P7 tests cover:
 - MCP tool dispatch for corpus queries and blackboard read/write;
 - ledger arithmetic, caps and thread safety;
 - live-client usage parsing, marker stripping, JSON fallback and provider refusals;
-- scripted concurrency, the revision loop and driver parity.
+- scripted concurrency, the revision loop and driver parity;
+- LangGraph fan-out, checkpoint resume and revision;
+- CrewAI crews, deterministic tool dispatch and revision;
+- OpenHands MCP boundary and malformed-payload rejection;
+- Temporal workflow, revision loop and history replay.
 
-`uv run pytest` currently collects **132 tests**; Ruff is clean.
+`uv run pytest` reports **148 passed, 1 skipped** under Python 3.14; the CrewAI module is
+skipped because CrewAI requires 3.13. Its four tests pass under `.venv313`, so **152 tests**
+run across the two environments. Ruff is clean in both.

@@ -1,7 +1,8 @@
 # Spirit Study — Roadmap & Status
 
-**Status:** H0, P0, P1, P2, P2.5, P3, P4, P5, P6 (reduced) and P7 complete.
-Next: **Wave 2** — P8 LangGraph, P9 CrewAI, P11 OpenHands and P12 Temporal in parallel.
+**Status:** H0, P0, P1, P2, P2.5, P3, P4, P5, P6 (reduced), P7 and Wave 2
+(P8, P9, P11, P12) complete. Next: **Wave 3** — P13 cross-driver comparison and the
+consultation experiment.
 
 **Plan of record:** `C:\Users\Joshu\.claude\plans\dreamy-mapping-tide.md`
 
@@ -179,7 +180,7 @@ Keep the token budget generous; DeepSeek Pro spends tokens on reasoning, so a ve
 | Chat + JSON + seed | `deepseek-flash`, `deepseek-pro`, `qwen-max` |
 | Tool calling + streaming (`--full`) | supported by all three |
 | `gemini-flash` | HTTP 402, prepayment credits depleted |
-| Test suite | 132 |
+| Test suite | 152 (148 + 4) |
 
 **Exit evidence:** `ss probe --all` writes `reports/capability-matrix.json`, and
 `ss probe --profile ... --full` writes `reports/capability-matrix-full.json`. A missing
@@ -206,7 +207,7 @@ DeepSeek uses peak cache-miss rates, so the cost estimate is a conservative uppe
 | Default verification rounds | 2 |
 | Offline scripted calls | 7 |
 | Offline scripted result | valid; 1 definition, 1 round |
-| Test suite | 132 |
+| Test suite | 152 (148 + 4) |
 
 **Exit evidence:** `runs/wave1-scripted` was prepared, run with
 `--driver scripted --llm fake`, and validated by `ss assemble`. `test_driver_parity.py`
@@ -302,35 +303,49 @@ project: changing one line in `models.yaml` can move the entire workload to the 
 
 ---
 
-## Outstanding phases
+## Wave 2 — five drivers complete ✅
 
-Wave 1 (P6 + P7) is complete. Wave 2 runs four drivers in parallel: **P8 LangGraph**,
-**P9 CrewAI**, **P11 OpenHands** and **P12 Temporal**. Wave 3 is **P13**, which first proves
-parity on the fake LLM and then runs a small number of real studies. Wave 4 is **P14**, the
-panel, thesis and audit. Every driver must pass the same parity test; the sections below are
-the per-driver design notes.
+Every driver passes the shared parity harness: with the same prepared run and `FakeLLM`, the
+fake, scripted, LangGraph, CrewAI, OpenHands and Temporal drivers produce identical definitions,
+verification rounds and usage, excluding only the driver name and stage timings.
 
-### P8 — LangGraph driver
+| Driver | Tests | Runtime |
+|---|---:|---|
+| Fake | covered by parity | offline |
+| Scripted | covered by parity | offline |
+| LangGraph | 6 | default Python 3.14 |
+| CrewAI | 4 | `.venv313`, Python 3.13 |
+| OpenHands | 6 | default Python 3.14; fake runtime in tests |
+| Temporal | 4 | default Python 3.14; in-memory test server |
 
-- [ ] Typed state and explicit nodes
-- [ ] `Send` fan-out for analysts
-- [ ] Conditional loop for synthesis ↔ verification
-- [ ] Checkpointing
-- [ ] Tests: resume from checkpoint; artifact parity
+- `uv run pytest` → **148 passed, 1 skipped** (the CrewAI module is skipped under 3.14).
+- `UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 pytest tests/unit/test_crewai_driver.py`
+  → **4 passed**.
+- Ruff is clean in both environments.
 
-**Exit:** same artifacts as the scripted driver.
+### P8 — LangGraph driver ✅
 
----
+- [x] Typed `StudyState` and explicit nodes
+- [x] `Command(goto=[Send(...)])` fan-out, one task per pack
+- [x] Conditional synthesis ↔ verification loop with revision feedback
+- [x] `InMemorySaver` checkpointing and completed-thread resume
+- [x] Tests: fan-out, resume, revision, round limit and parity (6 tests)
 
-### P9 — CrewAI driver
+The graph snapshots per-stage usage in a `finalize` node and re-seeds a ledger for result
+assembly, so `build_result` remains the common artefact path. The default checkpointer lives on
+the driver instance; cross-process resume needs a shared saver. A mid-run resume records only
+the usage of calls made after the resume.
 
-- [ ] Agents, tasks, and crew definition
-- [ ] Run under Python 3.13 (`uv run --python 3.13 --extra crewai`)
-- [ ] Tests: artifact parity
+### P9 — CrewAI driver ✅
 
-**Exit:** same artifacts; lockfile enforces 3.13 for this driver.
+- [x] Agents, tasks and two crews: analysis, then synthesis/verification
+- [x] Deterministic CrewAI LLM adapter that emits one tool call and makes no provider calls
+- [x] Async analysis tasks; findings flattened in pack order
+- [x] Revision crews up to `max_rounds`
+- [x] Tests: parity, revision, invalid rounds, socket guard (4 tests)
 
----
+CrewAI runs only under Python 3.13 with the `crewai` extra. It starts one thread per async
+analysis task, so there is no semaphore cap equivalent to the scripted driver.
 
 ### P10 — AG2 driver (retired)
 
@@ -340,30 +355,37 @@ The baseline pipeline is mostly deterministic fan-out and sequential stages, so 
 would duplicate the consultation role and add conversational overhead for little gain. The
 baseline is five drivers. See [Drivers](DRIVERS.md).
 
+### P11 — OpenHands driver ✅
+
+- [x] Runtime configuration and live-run notes under `infra/openhands/`
+- [x] MCP-only boundary; SQLite is never bind-mounted into the container
+- [x] `McpEndpoint` with an ephemeral port and a separate public host for `host.docker.internal`
+- [x] Findings collected from the blackboard, then synthesis/verification through `StageOps`
+- [x] Tests: fake runtime over real MCP HTTP, corpus probe, malformed payload, parity (6 tests)
+
+**Deferred:** a live container run needs Docker started, a pinned image, OpenHands HTTP MCP
+registration and `LLM_API_KEY`. Container-side analyst usage is not yet imported into the host
+ledger, so live analyst usage will read zero until that import exists.
+
+### P12 — Temporal driver ✅
+
+- [x] Deterministic `StudyWorkflow` with per-pack `analyse_pack` activities
+- [x] Activities for analysis, consultation wait, synthesis and verification
+- [x] Worker construction and a standalone worker entry point
+- [x] In-memory time-skipping tests and a workflow replay test
+- [x] Tests: parity, one finding per pack, revision, replay (4 tests)
+
+**Deferred:** a live run needs the Temporal server on `localhost:7233`, started via Docker.
+Activities retry up to three times; because blackboard entry IDs are deterministic, a retry
+after a successful write but a lost response can collide. Idempotent blackboard writes are a
+P13 hardening item.
+
 ---
 
-### P11 — OpenHands driver
+## Outstanding phases
 
-- [ ] Runtime configuration under `infra/openhands/`
-- [ ] Headless session with the MCP server reachable via `host.docker.internal`
-- [ ] Never bind-mount SQLite into the container
-- [ ] Collect findings from the blackboard and assemble `result.json`
-- [ ] Tests: container reaches MCP; artifact parity
-
-**Exit:** the containerised agent reads the corpus, posts a finding, and produces the same artifact shape.
-
----
-
-### P12 — Temporal driver
-
-- [ ] Workflow code with deterministic orchestration
-- [ ] Activities for analyst, synthesis, and verification stages
-- [ ] Worker process
-- [ ] Tests: kill the worker mid-run and resume
-
-**Exit:** the workflow resumes from the last completed activity and produces the same artifacts.
-
----
+Wave 3 is **P13**, which first proves parity on the fake LLM and then runs a small number of
+real studies. Wave 4 is **P14**, the panel, thesis and audit.
 
 ### P13 — Comparison and consultation experiment
 
