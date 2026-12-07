@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 import sqlite3
 from pathlib import Path
 
@@ -108,6 +109,10 @@ def make_context(
     spec: LexemeSpec | None = None,
 ) -> DriverContext:
     """Build a deterministic driver context."""
+    (tmp_path / "packs.json").write_text(
+        json.dumps([pack.model_dump(mode="json") for pack in packs]),
+        encoding="utf-8",
+    )
     return DriverContext(
         run_id="run-1",
         run_dir=tmp_path,

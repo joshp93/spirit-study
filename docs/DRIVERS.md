@@ -143,12 +143,13 @@ otherwise it processes them sequentially. The container never bind-mounts SQLite
 boundary. `ss assemble` validates the final `result.json`.
 
 **Implementation.** `drivers/openhands_driver/` starts a `ThreadingHTTPServer` MCP endpoint on
-an ephemeral port, hands its URL to an injectable runtime, then collects findings from the
-blackboard. `mcp_public_host` separates the bind address (`0.0.0.0`) from the URL the
-container receives (`host.docker.internal`). Tests use `FakeRuntime`, which posts findings
-through the real MCP HTTP path. A live run still needs Docker, a pinned image, OpenHands MCP
-registration and `LLM_API_KEY`; container-side analyst usage is not yet imported into the host
-ledger, so live analyst usage reads zero.
+an ephemeral port, then `SdkOpenHandsRuntime` starts the pinned
+`ghcr.io/openhands/agent-server:1.66.0-python` container through the SDK's `DockerWorkspace`.
+The endpoint binds `0.0.0.0` and is advertised as `host.docker.internal`; the agent runs with
+only MCP tools and writes findings to the blackboard. The SDK's aggregated usage is imported
+into the analyst ledger. Tests use `FakeRuntime`, which posts findings through the real MCP
+HTTP path. A live run needs Docker Desktop and the pulled image; no provider key is passed into
+the container. See `infra/openhands/`.
 
 **What it teaches.** How a general autonomous agent behaves when the corpus and blackboard are
 exposed as tools, and what autonomy costs in reproducibility and cost.
@@ -172,7 +173,9 @@ successful write but a lost response can collide on the deterministic entry ID.
 
 **Implementation.** `drivers/temporal_driver/` separates `StudyWorkflow`, the activities,
 worker construction and the driver runner. Activity inputs and outputs are JSON TypedDicts;
-each activity rebuilds `StageOps` from a run config and returns its usage. The driver seeds a
+each activity rebuilds `StageOps` from a run config and returns its usage. The workflow input
+carries pack IDs, not packs: activities load the frozen `packs.json` from the run directory,
+which keeps the start request under Temporal's blob-size limit. The driver seeds a
 `BudgetLedger` from the workflow result and assembles through `build_result`.
 
 **What it teaches.** Durable execution and crash recovery. It is the only driver whose value is

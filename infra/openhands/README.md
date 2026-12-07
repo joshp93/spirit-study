@@ -1,152 +1,90 @@
 # OpenHands live runtime
 
 This directory documents the container boundary used by
-`spirit_study.drivers.openhands_driver.OpenHandsDriver`. The driver never gives
-the container access to SQLite. The only data path is an MCP HTTP endpoint on
-the host.
+`spirit_study.drivers.openhands_driver.OpenHandsDriver`.
 
 ## Boundary
 
-```
-host                                     container
-───────────────────────────────────────  ─────────────────────────────
-OpenHandsDriver                          OpenHands agent
-  ├─ McpService(corpus.sqlite,           reads corpus with corpus_* tools
-  │              blackboard.sqlite)      writes findings with blackboard_add
-  └─ McpEndpoint 127.0.0.1:<port>/mcp ◄── POSTs JSON-RPC to
-                                            host.docker.internal:<port>/mcp
-```
-
-- The driver binds an MCP endpoint to an ephemeral port for each run and
-  injects its URL into the runtime.
-- The container reaches it as
-  `http://host.docker.internal:<port>/mcp`. Docker Desktop on Windows and macOS
-  resolves `host.docker.internal` automatically. On Linux the driver adds
-  `--add-host=host.docker.internal:host-gateway`.
-- A host-bound server defaults to `127.0.0.1`. For a live container run, bind
-  the server to `0.0.0.0` and advertise `host.docker.internal` with
-  `mcp_public_host`; the container must not receive the bind address as its
-  destination:
-  `OpenHandsDriver(runtime, mcp_host="0.0.0.0", mcp_public_host="host.docker.internal")`.
-  Binding to `0.0.0.0` exposes the blackboard on the local network, so do it
-  only on a trusted machine.
-
-## What the container may and may not touch
-
-- Allowed: the MCP URL and the corpus tools it exposes.
-- Forbidden: bind-mounting `data/study.sqlite` or `runs/*/blackboard.sqlite`.
-  There is deliberately no volume for either database. The blackboard is
-  written only through `McpService.blackboard_add`.
-- The run directory is not mounted. The agent receives its task text and the
-  MCP URL, nothing else.
-
-## Image and headless invocation
-
-The driver launches the container image configured on
-`DockerOpenHandsRuntime.image`. Pin a released tag in your environment; the
-default in code is a `latest` reference and is not suitable for reproducible
-runs.
-
-The runtime invokes the headless entry point:
-
-```bash
-docker run --rm \
-  --add-host=host.docker.internal:host-gateway \
-  -e LLM_MODEL \
-  -e LLM_API_KEY \
-  -e LLM_BASE_URL \
-  -e SPIRIT_STUDY_MCP_URL \
-  <image> \
-  python -m openhands.core.main -t "<rendered task>"
+```text
+host                                      agent-server container
+──────────────────────────────────────    ─────────────────────────
+OpenHandsDriver                           OpenHands agent
+  ├─ McpService(corpus.sqlite,            reads corpus with corpus_* tools
+  │              blackboard.sqlite)       writes findings with blackboard_add
+  └─ McpEndpoint 0.0.0.0:<port>/mcp  ◄─── POSTs JSON-RPC to
+                                             host.docker.internal:<port>/mcp
 ```
 
-The task tells the agent to use only the MCP server, write one finding per
-pack with `blackboard_add`, and resolve each finding with
-`blackboard_resolve`. The driver reads the findings back from the blackboard
-after the container exits.
+- The driver starts a threaded MCP endpoint on an ephemeral port, bound to
+  `0.0.0.0` for a live run and advertised to the container as
+  `host.docker.internal`.
+- `SdkOpenHandsRuntime` starts the agent-server container with the OpenHands
+  SDK's `DockerWorkspace`. The container runs the tools; the model call runs in
+  the SDK process on the host.
+- No SQLite file or run directory is mounted into the container. MCP is the
+  only data boundary.
 
-> Verify the headless entry point and MCP registration syntax against the
-> OpenHands release you pin. Both have changed across releases.
+## Image and SDK
 
-## MCP registration inside OpenHands
+Pinned versions:
 
-The agent must be configured with an HTTP MCP server whose URL is
-`${SPIRIT_STUDY_MCP_URL}` (the driver passes this variable into the container).
-Register it as a JSON-RPC / streamable-HTTP MCP server in the OpenHands agent
-configuration. Do not substitute the stdio transport for this driver: the
-endpoint is HTTP-only.
+| Component | Version |
+|---|---|
+| `openhands-sdk` / `openhands-workspace` / `openhands-tools` | 1.66.0 |
+| `ghcr.io/openhands/agent-server` | `1.66.0-python` |
 
-## Model environment variables
+Pull the image once (it is large):
 
-The driver forwards these by name, so values are read from the host process
-environment and never appear in the docker command line:
-
-| Variable | Purpose |
-| --- | --- |
-| `LLM_MODEL` | Model id, e.g. a DeepSeek or Gemini OpenAI-compatible id. |
-| `LLM_API_KEY` | Provider key. Read from `LLM_API_KEY` by default. |
-| `LLM_BASE_URL` | Optional OpenAI-compatible base URL. |
-| `SPIRIT_STUDY_MCP_URL` | Injected per run by the driver. |
-
-Model access in this project is DeepSeek and Gemini through OpenAI-compatible
-endpoints. Never place a real key in this directory or in the example config.
-
-## Configuring the runtime
-
-`DockerOpenHandsRuntime` accepts:
-
-- `image` — pinned OpenHands image.
-- `model` — value for `LLM_MODEL`.
-- `base_url` — optional `LLM_BASE_URL`.
-- `api_key_env` — host variable to read the key from (default `LLM_API_KEY`).
-- `extra_env` — additional variables forwarded by name.
-- `extra_args` — extra `docker run` arguments (for example sandbox runtime
-  settings required by your OpenHands release).
-
-Example:
-
-```python
-from spirit_study.drivers.openhands_driver import (
-    DockerOpenHandsRuntime,
-    OpenHandsDriver,
-)
-
-runtime = DockerOpenHandsRuntime(
-    image="docker.all-hands.dev/all-hands-ai/openhands:0.xx",
-    model="deepseek-flash",
-    base_url="https://api.deepseek.com/v1",
-)
-driver = OpenHandsDriver(
-    runtime,
-    mcp_host="0.0.0.0",
-    mcp_public_host="host.docker.internal",
-)
+```powershell
+docker pull ghcr.io/openhands/agent-server:1.66.0-python
 ```
 
-## Manual MCP check
+Install the Python stack:
 
-The same endpoint can be exercised without a container:
-
-```bash
-uv run ss mcp serve --run runs/<id> --transport http --port 8766
-curl -s http://127.0.0.1:8766/health
+```powershell
+uv sync --extra dev --extra langgraph --extra temporal --extra openhands
 ```
 
-Then POST JSON-RPC to `http://127.0.0.1:8766/mcp`, for example a
-`tools/list` request.
+The `openhands` extra is tagged for Python 3.14 in this project so it does not
+conflict with the Python 3.13 CrewAI environment.
 
-## Remaining work for a live run
+## Run
 
-1. Start Docker Desktop and pull the pinned image manually. The driver never
-   pulls on its own.
-2. Register the HTTP MCP server inside OpenHands and confirm the pinned
-   release supports streamable HTTP MCP.
-3. Provide `LLM_API_KEY` and related variables in the host environment.
-4. Wire `openhands` into `drivers/registry.py` (owned elsewhere) so the CLI can
-   resolve the driver.
-5. For a live run, bind with `mcp_host="0.0.0.0"` and advertise
-   `mcp_public_host="host.docker.internal"` so the container receives a
-   reachable URL.
-6. Confirm the analyst usage ledger: model calls made inside the container are
-   reported by OpenHands, not by the host's `BudgetLedger`, so analyst usage in
-   the result is zero until container usage is imported.
+```powershell
+uv run ss run --driver openhands --run runs/<id> --force
+```
+
+The driver resolves the analyst profile from `models.yaml`, starts the
+container, hands it the MCP URL, waits for the conversation, then reads the
+findings from the blackboard and runs synthesis and verification through the
+normal `StageOps` path.
+
+Docker Desktop must be running. The runtime adds
+`C:\Program Files\Docker\Docker\resources\bin` to `PATH` when the Docker CLI is
+not already available, which also makes the `docker-credential-desktop` helper
+work.
+
+## Model and usage
+
+The SDK builds the LLM from the project's `models.yaml` profile (analyst role,
+`deepseek-flash` by default) and reads credentials from `.env`. The container
+never receives a provider key.
+
+The SDK's aggregated token usage is imported into the analyst stage ledger
+after the conversation, so OpenHands contributes to `usage_total` and cost like
+the other drivers. The SDK's `Metrics` cost mapping uses the same per-million
+prices as `config/pricing.py`.
+
+## Limits
+
+- The agent has only the MCP tools (`include_default_tools=[]`), no bash or
+  file editor from the host perspective.
+- The task gives the agent one bounded occurrence and passage sample per pack,
+  not the full corpus. It asks for exactly one finding per pack and then stops.
+- `max_iteration_per_run` defaults to 12; the corpus tools remain available but
+  the task tells the agent not to enumerate the corpus.
+- Findings are validated into the same `Finding` contract; malformed payloads
+  fail the run rather than entering the artefact.
+- The OpenHands agent analyses at its own granularity; it does not use the
+  per-pack analyst prompt. That is the point of this driver, and it is recorded
+  as a driver difference rather than hidden.

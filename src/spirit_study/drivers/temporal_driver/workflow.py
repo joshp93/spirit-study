@@ -74,7 +74,7 @@ class StudyWorkflow:
         """Execute one study and return its JSON-safe artefacts.
 
         Args:
-            request: Serialised run configuration and frozen packs.
+            request: Serialised run configuration and frozen pack IDs.
 
         Returns:
             Findings, the final definition, verification rounds, unresolved
@@ -82,16 +82,16 @@ class StudyWorkflow:
         """
         config = request["config"]
         started_at = workflow.now()
-        packs = sorted(request["packs"], key=lambda item: item["pack_id"])
+        pack_ids = sorted(request["pack_ids"])
         analyses: list[AnalysePackResult] = await asyncio.gather(
             *(
                 workflow.execute_activity(
                     ANALYSE_PACK,
-                    AnalysePackRequest(config=config, pack=pack),
+                    AnalysePackRequest(config=config, pack_id=pack_id),
                     start_to_close_timeout=ACTIVITY_TIMEOUT,
                     retry_policy=ACTIVITY_RETRY,
                 )
-                for pack in packs
+                for pack_id in pack_ids
             )
         )
         analyst_done = workflow.now()

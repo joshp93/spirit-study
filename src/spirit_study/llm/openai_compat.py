@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import httpx
@@ -19,8 +20,11 @@ from spirit_study.contracts.llm import LLMRequest, LLMResponse
 from spirit_study.contracts.result import Usage
 from spirit_study.llm.model_id import strip_model_markers
 
-DEFAULT_MAX_TOKENS = 8000
+DEFAULT_MAX_TOKENS = 65536
 DEFAULT_TIMEOUT_SECONDS = 120.0
+DEFAULT_MAX_RETRIES = 3
+DEFAULT_RETRY_BACKOFF_SECONDS = 2.0
+RETRY_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
 BUDGET_STATUS_CODES = {402}
 BUDGET_BODY_MARKERS = (
     "insufficient_quota",
@@ -77,6 +81,24 @@ def build_request_body(
         body["response_format"] = {"type": "json_object"}
     body.update(profile.extra_body)
     return body
+
+
+def ensure_complete(payload: dict[str, Any]) -> None:
+    """Raise when the provider truncated the reply at the token limit.
+
+    Args:
+        payload: A decoded chat-completions response.
+
+    Raises:
+        ProviderError: The first choice finished because it hit ``max_tokens``.
+    """
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return
+    if choices[0].get("finish_reason") == "length":
+        raise ProviderError(
+            "model output was truncated by max_tokens; increase the limit"
+        )
 
 
 def extract_text(payload: dict[str, Any]) -> str:
@@ -169,12 +191,16 @@ class OpenAICompatibleClient:
         max_tokens: int = DEFAULT_MAX_TOKENS,
         json_mode: bool = True,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        retry_backoff_seconds: float = DEFAULT_RETRY_BACKOFF_SECONDS,
     ):
         self.settings = settings or load_settings()
         self.profiles = profiles or load_profiles()
         self.roles = roles or load_roles()
         self.max_tokens = max_tokens
         self.json_mode = json_mode
+        self.max_retries = max_retries
+        self.retry_backoff_seconds = retry_backoff_seconds
         self._http = http_client or httpx.Client(timeout=timeout)
 
     def complete(self, request: LLMRequest) -> LLMResponse:
@@ -188,17 +214,18 @@ class OpenAICompatibleClient:
         body = build_request_body(
             resolved.profile, request, self.max_tokens, self.json_mode
         )
-        response = self._post(resolved, body)
+        response = self._post_with_retry(resolved, body)
         if (
             response.status_code >= 400
             and body.get("response_format")
             and "response_format" in response.text
         ):
             body.pop("response_format")
-            response = self._post(resolved, body)
+            response = self._post_with_retry(resolved, body)
         if response.status_code >= 400:
             raise _response_error(response)
         payload = _json_payload(response)
+        ensure_complete(payload)
         return LLMResponse(
             text=extract_text(payload),
             usage=parse_usage(payload, resolved.profile),
@@ -214,6 +241,27 @@ class OpenAICompatibleClient:
             headers=auth_headers(resolved.api_key),
             json=body,
         )
+
+    def _post_with_retry(
+        self, resolved: ResolvedModel, body: dict[str, Any]
+    ) -> httpx.Response:
+        """Post with bounded exponential backoff for transient failures."""
+        response = self._post(resolved, body)
+        attempt = 0
+        while attempt < self.max_retries and self._should_retry(response):
+            delay = self.retry_backoff_seconds * (2**attempt)
+            if delay > 0:
+                time.sleep(delay)
+            response = self._post(resolved, body)
+            attempt += 1
+        return response
+
+    @staticmethod
+    def _should_retry(response: httpx.Response) -> bool:
+        """Return whether a response is a transient, non-budget failure."""
+        if _is_budget_refusal(response):
+            return False
+        return response.status_code in RETRY_STATUS_CODES
 
     def close(self) -> None:
         """Close the underlying HTTP client."""

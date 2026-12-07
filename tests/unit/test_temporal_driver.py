@@ -75,6 +75,10 @@ def make_context(
     spec: LexemeSpec,
 ) -> DriverContext:
     """Build a driver context around one LLM stand-in."""
+    (tmp_path / "packs.json").write_text(
+        json.dumps([pack.model_dump(mode="json") for pack in packs]),
+        encoding="utf-8",
+    )
     return DriverContext(
         run_id="run-1",
         run_dir=tmp_path,

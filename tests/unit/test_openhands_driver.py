@@ -20,6 +20,8 @@ from spirit_study.drivers.openhands_driver import (
     FakeRuntime,
     McpHttpClient,
     OpenHandsDriver,
+    RuntimeSession,
+    SdkOpenHandsRuntime,
 )
 from spirit_study.drivers.openhands_driver.endpoint import McpEndpoint
 from spirit_study.mcp.server import McpService
@@ -299,6 +301,23 @@ def test_endpoint_advertises_a_public_host(tmp_path: Path) -> None:
         assert url.endswith("/mcp")
 
     board.close()
+
+
+def test_sdk_runtime_task_is_bounded_and_cites_samples() -> None:
+    session = RuntimeSession(
+        run_id="run-1",
+        mcp_url="http://host.docker.internal:1234/mcp",
+        packs=[make_pack("pack-001", "occ-1")],
+        analysis_ops=None,  # type: ignore[arg-type]
+    )
+
+    task = SdkOpenHandsRuntime().task(session)
+
+    assert "Do not call corpus_counts" in task
+    assert "blackboard_add" in task
+    assert "occ-1" in task
+    assert "pack-001" in task
+    assert "one finding per pack" in task
 
 
 def test_driver_rejects_malformed_finding_payload(tmp_path: Path) -> None:

@@ -64,6 +64,9 @@ A pay-as-you-go account can refuse a call at any time. The client maps these to 
 | HTTP 403/429 with quota or balance wording | `ProviderRefusedError` |
 | Any other 4xx/5xx | `ProviderError` |
 
+Transient failures — 408, 425, 429 rate limits without quota wording, and 5xx — are retried up
+to three times with exponential backoff (2 s, 4 s, 8 s). Quota refusals are never retried.
+
 `ss run` prints the provider's message, notes that the blackboard is preserved, and exits with
 code 2. Partial findings already on the board stay there. Rerun with `--force` after topping
 up. No retry loop is attempted; a refusal is an operator decision, not a transient failure.
@@ -106,25 +109,66 @@ before the request body is built:
 deepseek-flash[1m] → deepseek-flash
 ```
 
-## Prompt size vs pack budget
+## Prompt size and compaction
 
-The pack budget counts **original-language tokens**. It is not a prompt-token estimate. One
-prepared analyst pack that reports `token_count: 19,897` produced a rendered prompt of about
-**500k tokens**: the JSON repeats per-word metadata, and Hebrew and Greek tokenise densely.
-The provider accepted the request, and the analyst returned a valid finding once
-`max_tokens` was raised to 8,000, but the cost is real.
+The pack budget counts **original-language tokens**. It is not a prompt-token estimate. The
+analyst prompt is now built by `pipeline/pack_prompt.py`, which keeps only the fields an
+analyst needs and writes UTF-8 directly instead of ASCII-escaping every Hebrew and Greek
+character as `\uXXXX`. The escaping was the largest hidden cost: it inflated the payload
+roughly 4× and tokenised badly.
+
+Measured on `pack-001` of the frozen comparison run:
+
+| Payload | Characters | Live input tokens |
+|---|---:|---:|
+| Original full dump, ASCII-escaped | ~850,000 | ~503,000 |
+| Compact payload, UTF-8 | 183,416 | 91,289 |
+
+One live DeepSeek Flash analyst call returned **11 findings and 6 questions** for about
+**$0.040** at the peak cache-miss rate. The first full live scripted study (five packs, two
+verification rounds, DeepSeek-only roles) used:
+
+| Stage | Calls | Input | Output | Cost |
+|---|---:|---:|---:|---:|
+| Analyst | 5 | 526,917 | 72,586 | $0.245 |
+| Synthesis | 2 | 36,982 | 13,052 | $0.101 |
+| Verification | 2 | 28,983 | 49,653 | $0.068 |
+| **Total** | **9** | **592,882** | **135,291** | **$0.414** |
+
+The earlier $0.15–0.25 estimate was low because it ignored thinking tokens and the revision
+round. The verifier now receives only the findings the definition cites, not all findings,
+which keeps its input near 20k tokens instead of 46k. The fake LLM reports 222,585 input
+tokens for a full five-pack run; that is its `len(prompt) // 4` estimate, not a real tokenizer.
+
+The first OpenHands run used 40,536 input / 3,727 output tokens for the agent plus synthesis
+and verification, **$0.0595** total. The agent receives one bounded sample per pack, so this is
+not directly comparable to the full-pack analyst runs.
+
+The five-driver live matrix (three runs each) cost **$4.50** in total: scripted $1.005,
+LangGraph $1.027, CrewAI $1.214, OpenHands $0.185, Temporal $1.072. Provider-side totals will
+differ slightly with cache hits and off-peak rates.
+
+`max_tokens` defaults to 65,536 because DeepSeek thinking mode consumes a large share of the
+completion budget; 32,000 still truncated one verification reply. Truncation is detected from
+`finish_reason == "length"` and raised as a clear provider error. Structured replies get one
+repair retry: if the first reply fails contract validation — including unknown finding targets
+or a wrong definition target — the model receives the validation error and its previous reply
+and is asked for corrected JSON. Finding IDs are matched ignoring case and punctuation, so a
+hyphenation slip resolves without another call. Analyst evidence refs must be occurrence IDs
+from the pack, and definition occurrences must come from the findings' evidence; both are
+validated before the repair retry. `Finding.stats` accepts numeric or categorical string
+values.
 
 Do not use `pack.token_count` to estimate spend. Use `StudyResult.usage_total` or the provider
-console. Prompt compaction and a per-run cost ceiling are tracked as P13 work before the
-five-driver comparison.
+console.
 
 ## Why there is no forwarding proxy
 
 A local HTTP proxy would only be needed by a component that makes its own model calls outside
-`LLMClient`. Four of the five drivers call `StageOps` in-process, so the ledger sees every
-request. OpenHands is the exception: its container owns the model client. A passthrough proxy
-may be added in P11 if OpenHands cannot report usage itself; it is deliberately not part of
-P6.
+`LLMClient`. Four drivers call `StageOps` in-process, so the ledger sees every request.
+OpenHands now runs the model call in the SDK process (the container executes tools only) and
+imports the SDK's aggregated usage into the analyst ledger. No driver makes unaccounted
+provider calls, so the proxy remains unnecessary.
 
 ## Tests
 

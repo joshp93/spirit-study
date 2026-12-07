@@ -19,6 +19,7 @@ class RunConfig(TypedDict):
     spec: dict[str, Any]
     prompts_dir: str
     blackboard_path: str
+    run_dir: str
 
 
 class UsagePayload(TypedDict):
@@ -34,7 +35,7 @@ class AnalysePackRequest(TypedDict):
     """Input for one analyst activity."""
 
     config: RunConfig
-    pack: dict[str, Any]
+    pack_id: str
 
 
 class AnalysePackResult(TypedDict):
@@ -104,7 +105,7 @@ class StudyWorkflowRequest(TypedDict):
     """Everything a study workflow needs to execute one run."""
 
     config: RunConfig
-    packs: list[dict[str, Any]]
+    pack_ids: list[str]
     max_rounds: int
     consult_deadline_seconds: float
 

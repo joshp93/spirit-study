@@ -9,6 +9,7 @@ from spirit_study.contracts.consultation import Consultation
 from spirit_study.contracts.driver import DriverContext
 from spirit_study.contracts.occurrence import Occurrence, Passage
 from spirit_study.contracts.run import Pack
+from spirit_study.contracts.verification import ClaimCheck, Verification
 from spirit_study.drivers.fake import FakeDriver
 from spirit_study.pipeline.assemble import result_content_hash, validate_result
 from spirit_study.pipeline.fake import FakeLLM
@@ -134,6 +135,46 @@ def test_synthesis_cites_a_resolved_consultation(tmp_path: Path) -> None:
     result = asyncio.run(FakeDriver().run(make_context(tmp_path, board)))
     assert result.definitions[0].supporting_consultations == ["consultation:q1"]
     assert validate_result(result, corpus_connection(), board) == []
+    board.close()
+
+
+def test_validation_accepts_a_superseded_definition_target(
+    tmp_path: Path,
+) -> None:
+    board = Blackboard(tmp_path / "bb.sqlite", run_id="run-1")
+    result = asyncio.run(FakeDriver().run(make_context(tmp_path, board)))
+    superseded = result.definitions[0].model_copy(
+        update={"definition_id": "superseded-definition"}
+    )
+    board.add(
+        "definition:superseded-definition",
+        "decision",
+        "synthesiser",
+        superseded.model_dump(mode="json"),
+    )
+    earlier_round = Verification(
+        round=1,
+        verifier_context_id="fresh-1",
+        checks=[
+            ClaimCheck(
+                target_kind="definition",
+                target_id="superseded-definition",
+                verdict="supported",
+                reason="The earlier definition was supported.",
+            )
+        ],
+        summary="Earlier round.",
+    )
+    combined = result.model_copy(
+        update={
+            "verification_rounds": [
+                earlier_round,
+                *result.verification_rounds,
+            ]
+        }
+    )
+
+    assert validate_result(combined, corpus_connection(), board) == []
     board.close()
 
 

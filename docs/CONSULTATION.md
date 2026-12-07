@@ -166,6 +166,21 @@ The synthesiser must either use the conclusion or explain why it did not. The ve
 audit the cited consultation like any other evidence. Dissent is recorded rather than voted
 away.
 
+## Viewing a consultation
+
+`ss findings` prints the question, conclusion, participants, confidence, dissent and the full
+transcript for every consultation entry. The HTML review page has a **Consultation panel** tab with the
+same data, filterable by run, pack, status and complexity:
+
+```powershell
+uv run ss findings --run runs/test-consult
+uv run ss ui --run runs/test-consult
+```
+
+A baseline run with `--consult off` shows its questions with no answer and explains why. A run
+processed by `ss consult serve`, or the separate `--consult on` experiment, shows the AG2 debate
+speaker by speaker.
+
 ## Worked example
 
 An analyst examining Ezekiel 37 sees the lexeme used in a vision of dry bones and is unsure

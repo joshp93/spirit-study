@@ -1,8 +1,9 @@
 # Spirit Study — Roadmap & Status
 
 **Status:** H0, P0, P1, P2, P2.5, P3, P4, P5, P6 (reduced), P7 and Wave 2
-(P8, P9, P11, P12) complete. Next: **Wave 3** — P13 cross-driver comparison and the
-consultation experiment.
+(P8, P9, P11, P12) complete. Wave 3 (P13) is nearly complete: comparison tooling, the offline
+matrix, prompt compaction and the three-run live matrix for all five drivers are done; the
+separate consultation experiment remains.
 
 **Plan of record:** `C:\Users\Joshu\.claude\plans\dreamy-mapping-tide.md`
 
@@ -172,7 +173,7 @@ Keep the token budget generous; DeepSeek Pro spends tokens on reasoning, so a ve
 - [x] `budget/probe.py`: chat completions, JSON mode, seed, tool calling, streaming
 - [x] `ss probe --all`
 - [x] Typed provider errors: a 402/429 quota refusal exits cleanly and preserves the blackboard
-- [ ] `budget/proxy.py` — deferred to P11; only container-owned model calls need it
+- [x] No forwarding proxy needed: OpenHands imports SDK usage and the other drivers use `StageOps`
 
 | Measure | Value |
 |---|---:|
@@ -180,7 +181,7 @@ Keep the token budget generous; DeepSeek Pro spends tokens on reasoning, so a ve
 | Chat + JSON + seed | `deepseek-flash`, `deepseek-pro`, `qwen-max` |
 | Tool calling + streaming (`--full`) | supported by all three |
 | `gemini-flash` | HTTP 402, prepayment credits depleted |
-| Test suite | 152 (148 + 4) |
+| Test suite | 190 (186 + 4) |
 
 **Exit evidence:** `ss probe --all` writes `reports/capability-matrix.json`, and
 `ss probe --profile ... --full` writes `reports/capability-matrix-full.json`. A missing
@@ -207,29 +208,35 @@ DeepSeek uses peak cache-miss rates, so the cost estimate is a conservative uppe
 | Default verification rounds | 2 |
 | Offline scripted calls | 7 |
 | Offline scripted result | valid; 1 definition, 1 round |
-| Test suite | 152 (148 + 4) |
+| Test suite | 190 (186 + 4) |
 
 **Exit evidence:** `runs/wave1-scripted` was prepared, run with
 `--driver scripted --llm fake`, and validated by `ss assemble`. `test_driver_parity.py`
 compares fake and scripted artefacts while excluding only the driver name and stage timings.
 
-**Live-path finding.** The live client reached DeepSeek and returned a valid analyst finding at
-`max_tokens=8000`. The analyst prompt is about **500k tokens for one pack**, not the 20k pack
-budget: that budget counts original-language words, while the rendered JSON adds heavy per-word
-metadata and Hebrew/Greek tokenise densely. A full live study is therefore deferred to P13 so
-that prompt compaction and a real cost ceiling are decided first. Gemini is also out of
-prepayment credits, so the configured full role ensemble is not currently runnable.
+**Live-path finding (updated after compaction).** The original analyst prompt was about
+**500k tokens for one pack**, because every Hebrew and Greek character was ASCII-escaped as
+`\uXXXX` and the JSON carried redundant metadata. `pipeline/pack_prompt.py` now emits a compact
+UTF-8 payload: the largest pack is 190,199 characters, and one live DeepSeek Flash call used
+**91,289 input tokens**, returned 11 findings and 6 questions, and cost about **$0.040**.
+`max_tokens` defaults to 65,536 because thinking mode consumes much of the completion budget,
+and structured replies get one repair retry. Gemini is still out of prepayment credits, so the
+configured full role ensemble is not currently runnable.
 
 ### P2.5 — Review UI ✅
 
 - Ingested the **World English Bible**: 31,098 canonical verses (apocrypha excluded).
-- `uv run ss ui` generates a self-contained page at `reports/context-review.html` (~4.4 MB).
+- `uv run ss ui` generates a self-contained page at `reports/context-review.html`; with the local
+  `runs/` tree it is about 6.9 MB and carries 774 occurrences, 760 passages and 22 runs.
 - Search across reference, surface, gloss, original context and WEB text.
 - Filters: corpus, book, alignment method, sense letter.
 - Side-by-side original-language window and WEB rendering, with the focus token highlighted by
   Macula rowid.
 - Collapsible key explaining every sense letter (G/H/I/J) and every alignment method, with tooltips.
-- The page is a **static snapshot**; regenerate it after any data change.
+- Run tabs for **Analyst findings**, **Synthesis** and the **Consultation panel**, filtered by run,
+  pack, confidence, analyst, cited status, question status and free text. Consultation questions,
+  conclusions and full transcripts are visible.
+- The page is a **static snapshot**; regenerate it after any data or blackboard change.
 
 ---
 
@@ -318,7 +325,7 @@ verification rounds and usage, excluding only the driver name and stage timings.
 | OpenHands | 6 | default Python 3.14; fake runtime in tests |
 | Temporal | 4 | default Python 3.14; in-memory test server |
 
-- `uv run pytest` → **148 passed, 1 skipped** (the CrewAI module is skipped under 3.14).
+- `uv run pytest` → **186 passed, 1 skipped** (the CrewAI module is skipped under 3.14).
 - `UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 pytest tests/unit/test_crewai_driver.py`
   → **4 passed**.
 - Ruff is clean in both environments.
@@ -363,22 +370,40 @@ baseline is five drivers. See [Drivers](DRIVERS.md).
 - [x] Findings collected from the blackboard, then synthesis/verification through `StageOps`
 - [x] Tests: fake runtime over real MCP HTTP, corpus probe, malformed payload, parity (6 tests)
 
-**Deferred:** a live container run needs Docker started, a pinned image, OpenHands HTTP MCP
-registration and `LLM_API_KEY`. Container-side analyst usage is not yet imported into the host
-ledger, so live analyst usage will read zero until that import exists.
+**Implementation note (2026-12-07):** the legacy 0.x shell-out runtime was replaced with the
+OpenHands 1.66 SDK. `DockerWorkspace` starts
+`ghcr.io/openhands/agent-server:1.66.0-python`; the MCP endpoint binds `0.0.0.0` and is
+advertised as `host.docker.internal`; the SDK's aggregated usage is imported into the analyst
+ledger. Docker Desktop must be running and the image pulled once. No provider key is passed
+into the container.
+
+**Live run (2026-12-07):** `ss run --driver openhands --run runs/live-gemini --force` produced a
+valid result: 5 findings (one bounded sample per pack), 2 verification rounds with blocking
+issues 2 → 0, definition `greek-pneuma-usage-clusters-v1`, 0 unresolved, **$0.0595**. The agent
+conversation took 18.3 s; its SDK usage was 40,536 input / 3,727 output tokens and is imported
+into the analyst stage. The sample context makes this cheaper and narrower than the full-pack
+analyst runs; that difference is recorded rather than hidden.
 
 ### P12 — Temporal driver ✅
 
 - [x] Deterministic `StudyWorkflow` with per-pack `analyse_pack` activities
 - [x] Activities for analysis, consultation wait, synthesis and verification
 - [x] Worker construction and a standalone worker entry point
+- [x] Workflow input carries pack IDs; activities load the frozen `packs.json`
 - [x] In-memory time-skipping tests and a workflow replay test
 - [x] Tests: parity, one finding per pack, revision, replay (4 tests)
 
-**Deferred:** a live run needs the Temporal server on `localhost:7233`, started via Docker.
-Activities retry up to three times; because blackboard entry IDs are deterministic, a retry
-after a successful write but a lost response can collide. Idempotent blackboard writes are a
-P13 hardening item.
+The pack-ID input avoids Temporal's argument/blob size limit; sending the five full packs
+(~4 MB) failed at `start_workflow` with `Blob data size exceeds limit`. Activities load the
+frozen packs from the run directory instead. Workflow IDs include a short unique suffix so a
+re-run cannot collide with an earlier execution.
+
+**Live run (2026-12-07):** 7 calls, 1 verification round, 556,979 input / 86,042 output
+tokens, **$0.3176**, wall 158.6 s, definition `spirit-v1-radial-definition`; valid. The
+pack-ID workflow input keeps the start request under Temporal's blob-size limit. Activities
+retry up to three times; because blackboard entry IDs are deterministic, a retry after a
+successful write but a lost response can collide. Idempotent blackboard writes remain a P13
+hardening item.
 
 ---
 
@@ -387,16 +412,74 @@ P13 hardening item.
 Wave 3 is **P13**, which first proves parity on the fake LLM and then runs a small number of
 real studies. Wave 4 is **P14**, the panel, thesis and audit.
 
-### P13 — Comparison and consultation experiment
+### P13 — Comparison and consultation experiment (in progress)
 
-- [ ] Implement `report/compare.py`
-- [ ] Implement `scripts/run_all.ps1`
-- [ ] Run 5 drivers × 3 runs with `--consult off`
-- [ ] Report medians and spread; freeze spec and packs by hash
+- [x] Implement `report/compare.py` and `ss compare`
+- [x] Implement `scripts/run_all.ps1`
+- [x] Compact the analyst prompt: compact field projection + UTF-8 instead of `\uXXXX`
+- [x] Validate the compact prompt with a live analyst call (91,289 input tokens, ~$0.040)
+- [x] Run one live scripted study with DeepSeek-only roles; valid result
+- [x] Run a one-run live smoke matrix for all five drivers; all results valid
+- [x] Run 5 drivers × 3 runs with `--consult off`; 15/15 valid, total cost $4.50
+- [x] Report medians and spread; freeze spec and packs by hash (offline matrix)
 - [ ] Run a separate `--consult on` experiment
-- [ ] Write the comparison report
+- [x] Write the comparison report for the offline matrix and the live matrix
 
-**Exit:** cross-driver table with medians and variance; a clear answer to "what did orchestration change?"
+| Offline driver | Median wall (s) | Spread (s) | Calls | Input tokens | Median rounds | Content hash |
+|---|---:|---:|---:|---:|---:|---|
+| scripted | 0.035 | 0.035–0.036 | 7 | 222,585 | 1 | `713963950859` |
+| langgraph | 0.035 | 0.033–0.037 | 7 | 222,585 | 1 | `713963950859` |
+| crewai | 0.370 | 0.367–0.374 | 7 | 222,585 | 1 | `713963950859` |
+
+Fake LLM, three repetitions, same spec and packs, after prompt compaction. All nine runs
+share one research-content hash. The fake LLM returns instantly, so these numbers isolate
+orchestration overhead: CrewAI carries about 10× the wall-time overhead of plain asyncio,
+while LangGraph is close to it. Input tokens fell from 1,034,911 to 222,585.
+
+### First live study (2026-12-07)
+
+Scripted driver, DeepSeek-only roles because Gemini returns HTTP 402: analysts
+`deepseek-flash`, synthesis `deepseek-pro`, verification `deepseek-flash`. Two rounds.
+
+| Measure | Value |
+|---|---:|
+| Calls | 9 (5 analyst, 2 synthesis, 2 verification) |
+| Wall | 325 s |
+| Input tokens | 592,882 |
+| Output tokens | 135,291 |
+| Cost | $0.414 |
+| Findings / questions | 50 / 24 |
+| Definition | `spirit-v1-biblical-usage-clusters` |
+| Supporting findings / occurrences | 42 / 44 |
+| Verification blocking issues | 3 → 0 |
+| Result | valid (`ss assemble`) |
+
+The verifier raised three blocking issues in round one; the revised definition passed round
+two with none. The 24 unresolved items are open analyst questions because consultation was
+off. This is one study, not the comparison matrix.
+
+### Live matrix (three repetitions, 2026-12-07)
+
+| Driver | Runs | Median wall (s) | Spread (s) | Calls | Input tokens | Output tokens | Cost (USD) | Rounds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| crewai | 3 | 265.3 | 240.6–298.2 | 9.0 | 573,324 | 105,482 | $0.3800 | 1.0 |
+| langgraph | 3 | 197.5 | 194.9–209.0 | 7.0 | 563,788 | 90,224 | $0.3383 | 1.0 |
+| openhands | 3 | 154.6 | 149.8–186.9 | 5.0 | 54,422 | 12,165 | $0.0627 | 2.0 |
+| scripted | 3 | 225.2 | 222.3–235.7 | 7.0 | 565,695 | 86,117 | $0.3427 | 1.0 |
+| temporal | 3 | 158.6 | 151.7–265.4 | 7.0 | 571,608 | 90,027 | $0.3347 | 1.0 |
+
+All 15 results pass `ss assemble`; total matrix cost **$4.50**. Live content hashes differ
+because sampling changes the definitions, so the live matrix reports medians and spread; the
+offline fake-LLM matrix is the exact-parity gate.
+
+**What orchestration changed:** LangGraph is the quickest full-context driver with the
+tightest spread; scripted is stable around 225 s; Temporal is competitive but has a long tail;
+CrewAI is slowest and most variable (9 calls in two of three runs). OpenHands is fastest and
+cheapest because it receives one bounded sample per pack and writes one finding per pack, so
+its numbers are not like-for-like with the full-context drivers.
+
+**Exit achieved:** cross-driver table with medians and variance; a clear answer to "what did
+orchestration change?" The remaining P13 item is the separate consultation experiment.
 
 ---
 

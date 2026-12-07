@@ -45,6 +45,24 @@ def _finding_ids(blackboard: BlackboardProtocol) -> set[str]:
     return ids
 
 
+def _definition_ids(
+    blackboard: BlackboardProtocol,
+    result: StudyResult,
+) -> set[str]:
+    """Return final and superseded definition IDs known to the run."""
+    ids = {definition.definition_id for definition in result.definitions}
+    for entry in blackboard.entries(kind="decision"):
+        value = entry.payload.get("definition_id")
+        if isinstance(value, str):
+            ids.add(value)
+        if entry.entry_id.startswith("definition:"):
+            suffix = entry.entry_id.removeprefix("definition:")
+            ids.add(suffix)
+            if ":r" in suffix:
+                ids.add(suffix.rsplit(":r", 1)[0])
+    return ids
+
+
 def _consultation_ids(blackboard: BlackboardProtocol) -> set[str]:
     """Return the consultation IDs recorded on the blackboard."""
     ids: set[str] = set()
@@ -73,7 +91,7 @@ def validate_result(
 
     findings = _finding_ids(blackboard)
     consultations = _consultation_ids(blackboard)
-    definition_ids = {definition.definition_id for definition in result.definitions}
+    definition_ids = _definition_ids(blackboard, result)
     for definition in result.definitions:
         for finding_id in definition.supporting_findings:
             if finding_id not in findings:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
@@ -50,6 +52,23 @@ def _open_blackboard(config: RunConfig) -> Blackboard:
     return Blackboard(config["blackboard_path"], run_id=config["run_id"])
 
 
+@lru_cache(maxsize=4)
+def _load_packs(run_dir: str) -> tuple[Pack, ...]:
+    """Load the frozen packs for one run directory."""
+    data = json.loads(
+        (Path(run_dir) / "packs.json").read_text(encoding="utf-8")
+    )
+    return tuple(Pack.model_validate(item) for item in data)
+
+
+def _pack_for(config: RunConfig, pack_id: str) -> Pack:
+    """Return one frozen pack by ID."""
+    for pack in _load_packs(config["run_dir"]):
+        if pack.pack_id == pack_id:
+            return pack
+    raise KeyError(f"pack {pack_id!r} not found in {config['run_dir']}")
+
+
 def _stage_ops(config: RunConfig, blackboard: Blackboard, llm: LLMClient) -> StageOps:
     """Rebuild the shared stage operations from serialised run inputs."""
     return StageOps(
@@ -71,11 +90,13 @@ def _finding_payloads(findings: list[Finding]) -> list[dict[str, Any]]:
     return [finding.model_dump(mode="json") for finding in findings]
 
 
-def _run_analysis(config: RunConfig, pack: dict[str, Any], llm: LLMClient) -> AnalysePackResult:
-    """Analyse one pack against a fresh blackboard connection."""
+def _run_analysis(
+    config: RunConfig, pack_id: str, llm: LLMClient
+) -> AnalysePackResult:
+    """Analyse one frozen pack against a fresh blackboard connection."""
     with _open_blackboard(config) as blackboard:
         ops = _stage_ops(config, blackboard, llm)
-        findings = ops.analyse(Pack.model_validate(pack))
+        findings = ops.analyse(_pack_for(config, pack_id))
         return AnalysePackResult(
             findings=_finding_payloads(findings),
             usage=_usage_payload(ops.usage),
@@ -137,7 +158,9 @@ def create_activities(llm_factory: LLMFactory) -> list[Callable[..., Any]]:
         request: AnalysePackRequest,
     ) -> AnalysePackResult:
         """Analyse one pack and return its findings and usage."""
-        return await asyncio.to_thread(_run_analysis, request["config"], request["pack"], llm)
+        return await asyncio.to_thread(
+            _run_analysis, request["config"], request["pack_id"], llm
+        )
 
     @activity.defn(name=SYNTHESISE)
     async def synthesise(request: SynthesiseRequest) -> SynthesiseResult:

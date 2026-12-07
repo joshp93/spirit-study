@@ -11,12 +11,55 @@ from spirit_study.contracts.definition import Definition
 from spirit_study.contracts.verification import Verification
 
 
+def extract_json_object(text: str) -> str:
+    """Return the first balanced JSON object embedded in a reply.
+
+    Args:
+        text: Model output that may contain prose or Markdown fences.
+
+    Returns:
+        The substring from the first ``{`` to its matching ``}``.
+
+    Raises:
+        ValueError: No balanced object is present.
+    """
+    start = text.find("{")
+    if start == -1:
+        raise ValueError("no JSON object found")
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : index + 1]
+    raise ValueError("unterminated JSON object")
+
+
 def parse_json_object(text: str) -> dict[str, object]:
-    """Parse a JSON object, raising ``ValueError`` for anything else."""
+    """Parse a JSON object, tolerating Markdown fences and surrounding prose."""
+    cleaned = text.strip()
     try:
-        value = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"model did not return JSON: {exc}") from exc
+        value = json.loads(cleaned)
+    except json.JSONDecodeError:
+        try:
+            value = json.loads(extract_json_object(cleaned))
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise ValueError(f"model did not return JSON: {exc}") from exc
     if not isinstance(value, dict):
         raise ValueError("model JSON must be an object")
     return value

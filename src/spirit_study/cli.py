@@ -192,19 +192,43 @@ def contexts(
 
 @app.command()
 def ui(
-    output: Annotated[
-        Path, typer.Option("--output")
-    ] = Path("reports/context-review.html"),
+    output: Annotated[Path | None, typer.Option("--output")] = None,
+    run: Annotated[list[Path] | None, typer.Option("--run")] = None,
+    runs_root: Annotated[Path | None, typer.Option("--runs-root")] = None,
+    corpus_only: Annotated[
+        bool, typer.Option("--corpus-only/--no-corpus-only")
+    ] = False,
 ) -> None:
-    """Generate a self-contained HTML review of the context data."""
+    """Generate a self-contained HTML review of context data and run output."""
+    from spirit_study.config.paths import project_root, runs_dir
+    from spirit_study.pipeline.prepare import resolve_run_dir
     from spirit_study.report.review import generate_review
+    from spirit_study.report.run_review import discover_prepared_runs
     from spirit_study.store.db import connect
 
-    result = generate_review(connect(), output)
+    paths: list[Path] = []
+    if not corpus_only:
+        if run:
+            for item in run:
+                path = resolve_run_dir(item)
+                if not (path / "run.json").exists():
+                    console.print(f"[red]no prepared run at {path}[/red]")
+                    raise typer.Exit(code=1)
+                paths.append(path)
+        elif runs_root is not None:
+            paths = discover_prepared_runs(runs_root)
+        else:
+            paths = discover_prepared_runs(runs_dir())
+    paths = list(dict.fromkeys(paths))
+    output_path = output or project_root() / "reports" / "context-review.html"
+    result = generate_review(connect(), output_path, run_paths=paths)
+
     megabytes = int(result["bytes"]) / 1_048_576
     console.print(
         f"wrote {result['path']} · {result['occurrences']} occurrences · "
-        f"{result['passages']} passages · {megabytes:.1f} MB"
+        f"{result['passages']} passages · {result['runs']} runs · "
+        f"{result['findings']} findings · {result['questions']} questions · "
+        f"{result['consultations']} consultations · {megabytes:.1f} MB"
     )
     webbrowser.open(Path(result["path"]).resolve().as_uri())
 
@@ -454,6 +478,10 @@ def prepare_run(
         f"spec: {manifest.spec_hash[:12]}  packs-hash: {manifest.packs_hash[:12]}"
     )
     console.print(f"prompts: {len(manifest.prompts)}")
+    largest_prompt = max(
+        (pack.prompt_chars for pack in manifest.packs), default=0
+    )
+    console.print(f"largest analyst payload: {largest_prompt:,} chars")
 
 
 @app.command()
@@ -791,6 +819,96 @@ def mcp_serve(
     else:
         console.print("[red]--transport must be stdio or http[/red]")
         raise typer.Exit(code=1)
+
+
+@app.command()
+def compare(
+    root: Annotated[Path | None, typer.Option("--root")] = None,
+    out: Annotated[Path | None, typer.Option("--out")] = None,
+    json_out: Annotated[Path | None, typer.Option("--json-out")] = None,
+) -> None:
+    """Compare completed runs across drivers."""
+    from rich.markdown import Markdown
+
+    from spirit_study.report.compare import (
+        build_report,
+        render_markdown,
+        write_json_report,
+        write_markdown_report,
+    )
+
+    root_path = root or Path("runs/compare")
+    out_path = out or Path("reports/comparison.md")
+    report = build_report(root_path)
+    if not report.drivers:
+        console.print(f"[red]no completed runs under {root_path}[/red]")
+        raise typer.Exit(code=1)
+    write_markdown_report(report, out_path)
+    if json_out is not None:
+        write_json_report(report, json_out)
+    console.print(Markdown(render_markdown(report)))
+    console.print(f"report: {out_path}")
+    if json_out is not None:
+        console.print(f"json: {json_out}")
+
+
+@app.command()
+def findings(
+    run_id: Annotated[str | None, typer.Option("--run")] = None,
+    root: Annotated[Path | None, typer.Option("--root")] = None,
+    driver: Annotated[str | None, typer.Option("--driver")] = None,
+    out: Annotated[Path | None, typer.Option("--out")] = None,
+    json_out: Annotated[Path | None, typer.Option("--json-out")] = None,
+) -> None:
+    """Render raw analyst findings against the final validated conclusion."""
+    from spirit_study.drivers.registry import DRIVER_NAMES
+    from spirit_study.pipeline.prepare import resolve_run_dir
+    from spirit_study.report.findings import (
+        discover_finding_runs,
+        load_run_findings,
+        write_json_report,
+        write_markdown_report,
+    )
+
+    if bool(run_id) == bool(root):
+        console.print("[red]pass exactly one of --run or --root[/red]")
+        raise typer.Exit(code=1)
+    paths = (
+        [resolve_run_dir(run_id)]
+        if run_id is not None
+        else discover_finding_runs(root)  # type: ignore[arg-type]
+    )
+    runs = [load_run_findings(path) for path in paths]
+    if driver is not None:
+        runs = [run for run in runs if run.driver == driver]
+    if not runs:
+        console.print("[red]no complete runs found[/red]")
+        raise typer.Exit(code=1)
+    if out is None and run_id is not None:
+        parent = paths[0].parent.name
+        slug = (
+            f"{parent}-{paths[0].name}"
+            if parent in DRIVER_NAMES
+            else paths[0].name
+        )
+        out = Path("reports") / f"findings-{slug}.md"
+    out_path = out or Path("reports/findings.md")
+    write_markdown_report(runs, out_path)
+    if json_out is not None:
+        write_json_report(runs, json_out)
+    total_findings = sum(len(run.findings) for run in runs)
+    console.print(f"runs: {len(runs)}  raw findings: {total_findings}")
+    for run in runs:
+        definition_id = (
+            run.definition.definition_id if run.definition is not None else "—"
+        )
+        console.print(
+            f"{run.path}: findings={len(run.findings)} "
+            f"definition={definition_id}"
+        )
+    console.print(f"report: {out_path}")
+    if json_out is not None:
+        console.print(f"json: {json_out}")
 
 
 @app.command()

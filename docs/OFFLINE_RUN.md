@@ -188,8 +188,12 @@ The P4–P7 tests cover:
 - LangGraph fan-out, checkpoint resume and revision;
 - CrewAI crews, deterministic tool dispatch and revision;
 - OpenHands MCP boundary and malformed-payload rejection;
-- Temporal workflow, revision loop and history replay.
+- Temporal workflow, revision loop and history replay;
+- compact pack-prompt projection and UTF-8 rendering;
+- one-shot contract repair retry;
+- comparison medians, spread and research-content parity;
+- run review payloads, pack attribution and consultation transcripts.
 
-`uv run pytest` reports **148 passed, 1 skipped** under Python 3.14; the CrewAI module is
-skipped because CrewAI requires 3.13. Its four tests pass under `.venv313`, so **152 tests**
+`uv run pytest` reports **186 passed, 1 skipped** under Python 3.14; the CrewAI module is
+skipped because CrewAI requires 3.13. Its four tests pass under `.venv313`, so **190 tests**
 run across the two environments. Ruff is clean in both.

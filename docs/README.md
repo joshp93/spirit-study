@@ -100,6 +100,10 @@ CrewAI, OpenHands and Temporal — with AG2 providing a shared consultation serv
 uv sync --extra dev
 uv run ss --help
 
+# Optional framework extras
+uv sync --extra dev --extra langgraph --extra temporal --extra openhands
+docker pull ghcr.io/openhands/agent-server:1.66.0-python
+
 # CrewAI is Python 3.13 only; keep it in a separate environment
 UV_PROJECT_ENVIRONMENT=.venv313 uv sync --python 3.13 --extra dev --extra crewai
 ```
@@ -153,7 +157,9 @@ uv run ss editions       # reconstruct per-edition readings from TAGNT
 uv run ss versification  # load the English-to-Hebrew verse map
 uv run ss witnesses      # ingest CNTR and DSS, coverage and witness alignment
 uv run ss coverage       # report coverage and alignment outcomes
-uv run ss ui             # generate and open reports/context-review.html
+uv run ss ui             # corpus + every prepared run under runs/
+uv run ss ui --corpus-only
+uv run ss ui --run runs/compare/scripted/run-01
 uv run ss prepare-run --out runs/test-offline --approve
 uv run ss run --driver fake --run runs/test-offline
 uv run ss run --driver scripted --llm fake --run runs/test-offline --force
@@ -161,6 +167,10 @@ uv run ss run --driver langgraph --llm fake --run runs/test-offline --force
 UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 --extra crewai `
   ss run --driver crewai --llm fake --run runs/test-offline --force
 uv run ss assemble --run runs/test-offline
+
+# Raw findings vs the validated conclusion
+uv run ss findings --run runs/compare/scripted/run-01
+uv run ss findings --root runs/compare --out reports/findings-live.md
 
 # OpenHands needs Docker; Temporal needs the server on localhost:7233
 uv run ss run --driver openhands --run runs/test-offline --force
@@ -189,10 +199,11 @@ The build is described step by step, including the problems encountered, in
 | [Roadmap](ROADMAP.md) | Phase status and the remaining work |
 | [Pipeline](PIPELINE.md) | The stages, the orchestration seam, and what runs concurrently |
 | [Drivers](DRIVERS.md) | How each of the five drivers completes stages 2–4 |
+| [Comparison](COMPARISON.md) | The cross-driver metrics, the offline matrix and the live-run blockers |
 | [Budget and probe](BUDGET.md) | Token accounting, optional caps, provider refusals and the capability matrix |
 | [Consultation panel](CONSULTATION.md) | Who answers blackboard questions, and how the async panel works |
 | [Offline run](OFFLINE_RUN.md) | Prepared runs, the blackboard, MCP tools and the fake driver |
-| [Review tool](REVIEW_TOOL.md) | How the HTML review page works |
+| [Review tool](REVIEW_TOOL.md) | The corpus and run review page |
 | [Dataset build](DATASET_BUILD.md) | Every build stage and the challenges faced |
 | [Terminology](TERMINOLOGY.md) | Phase-specific terms, disambiguated |
 

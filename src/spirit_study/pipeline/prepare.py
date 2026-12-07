@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from spirit_study.blackboard.store import Blackboard
-from spirit_study.config.paths import runs_dir
+from spirit_study.config.paths import project_root, runs_dir
 from spirit_study.context.packing import pack_passages
 from spirit_study.contracts.lexeme import ExcludedNeighbour, LexemeRef, LexemeSpec
 from spirit_study.contracts.occurrence import Occurrence, Passage
@@ -19,6 +19,7 @@ from spirit_study.contracts.run import (
     PromptRecord,
     RunManifest,
 )
+from spirit_study.pipeline.pack_prompt import pack_json
 from spirit_study.pipeline.prompts import PromptRegistry
 from spirit_study.pipeline.stages import ANALYST_INSTRUCTIONS
 
@@ -277,13 +278,14 @@ def prepare_run(
     rendered_dir = out_dir / "prompts" / "rendered"
     rendered_dir.mkdir(parents=True, exist_ok=True)
     for pack in packs:
+        pack_payload = pack_json(pack)
         rendered = registry.render(
             "analyst",
             {
                 "question": resolved_spec.question,
                 "spec_json": resolved_spec.model_dump_json(indent=2),
                 "pack_id": pack.pack_id,
-                "pack_json": json.dumps(pack.model_dump(mode="json"), sort_keys=True),
+                "pack_json": pack_payload,
                 "instructions": ANALYST_INSTRUCTIONS,
             },
         )
@@ -313,6 +315,7 @@ def prepare_run(
                 token_count=pack.token_count,
                 passage_count=len(pack.passages),
                 occurrence_count=len(pack.occurrences),
+                prompt_chars=len(pack_json(pack)),
             )
             for pack in packs
         ],
@@ -327,10 +330,18 @@ def prepare_run(
 
 
 def resolve_run_dir(value: str | Path) -> Path:
-    """Resolve a run ID or path to a run directory."""
+    """Resolve a run ID or path to a run directory.
+
+    Relative paths are tried against the working directory first, then the
+    project root. A bare run ID resolves below the project's ``runs/``
+    directory.
+    """
     path = Path(value)
     if path.exists():
         return path
+    project_path = project_root() / path
+    if project_path.exists():
+        return project_path
     return runs_dir() / str(value)
 
 

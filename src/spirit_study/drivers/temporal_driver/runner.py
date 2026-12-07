@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -61,8 +62,9 @@ def build_workflow_request(ctx: DriverContext, max_rounds: int) -> StudyWorkflow
             spec=ctx.spec.model_dump(mode="json"),
             prompts_dir=str(_prompts_directory(ctx)),
             blackboard_path=str(ctx.blackboard_path),
+            run_dir=str(ctx.run_dir),
         ),
-        packs=[pack.model_dump(mode="json") for pack in ctx.packs],
+        pack_ids=sorted(pack.pack_id for pack in ctx.packs),
         max_rounds=max_rounds,
         consult_deadline_seconds=ctx.consult_deadline_seconds,
     )
@@ -197,7 +199,7 @@ class TemporalDriver:
                 handle = await client.start_workflow(
                     StudyWorkflow.run,
                     build_workflow_request(ctx, self.max_rounds),
-                    id=f"study-{ctx.run_id}",
+                    id=f"study-{ctx.run_id}-{uuid.uuid4().hex[:8]}",
                     task_queue=self.task_queue,
                     execution_timeout=self.execution_timeout,
                 )

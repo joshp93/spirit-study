@@ -50,7 +50,12 @@ def make_request() -> LLMRequest:
     )
 
 
-def make_client(handler: Any, *, api_key: str | None = "secret") -> OpenAICompatibleClient:
+def make_client(
+    handler: Any,
+    *,
+    api_key: str | None = "secret",
+    **options: Any,
+) -> OpenAICompatibleClient:
     """Build a client backed by an in-memory transport."""
     return OpenAICompatibleClient(
         settings=make_settings(api_key),
@@ -61,6 +66,8 @@ def make_client(handler: Any, *, api_key: str | None = "secret") -> OpenAICompat
             "verification": "deepseek-flash",
         },
         http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        retry_backoff_seconds=0.0,
+        **options,
     )
 
 
@@ -151,6 +158,67 @@ def test_client_rejects_reasoning_only_reply() -> None:
 
     with pytest.raises(ProviderError, match="max_tokens"):
         make_client(handler).complete(make_request())
+
+
+def test_client_reports_truncation_clearly() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"content": '{"findings": ['},
+                        "finish_reason": "length",
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            },
+        )
+
+    with pytest.raises(ProviderError, match="truncated by max_tokens"):
+        make_client(handler).complete(make_request())
+
+
+def test_client_retries_transient_errors() -> None:
+    calls: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) < 3:
+            return httpx.Response(503, text="high demand")
+        return completion_response()
+
+    response = make_client(handler).complete(make_request())
+
+    assert len(calls) == 3
+    assert response.text == '{"ok": true}'
+
+
+def test_client_does_not_retry_budget_refusal() -> None:
+    calls: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(402, text="insufficient_quota")
+
+    with pytest.raises(ProviderRefusedError):
+        make_client(handler).complete(make_request())
+
+    assert len(calls) == 1
+
+
+def test_client_gives_up_after_max_retries() -> None:
+    calls: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(503, text="high demand")
+
+    with pytest.raises(ProviderError) as captured:
+        make_client(handler, max_retries=2).complete(make_request())
+
+    assert len(calls) == 3
+    assert not isinstance(captured.value, ProviderRefusedError)
 
 
 def test_client_retries_without_json_mode_when_rejected() -> None:

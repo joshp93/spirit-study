@@ -35,5 +35,5 @@ class Finding(BaseModel):
     evidence: list[EvidenceRef] = Field(min_length=1)
     confidence: Literal["high", "medium", "low"]
     method: Literal["sql-count", "llm-interpretation", "hybrid"]
-    stats: dict[str, float] | None = None
+    stats: dict[str, float | str] | None = None
     caveats: list[str] = Field(default_factory=list)

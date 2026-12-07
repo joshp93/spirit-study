@@ -16,10 +16,14 @@ is written once; drivers differ only in control flow.
 - `UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 --extra crewai ss run --driver crewai --llm fake --run runs/<id>` — CrewAI driver
 - `uv run ss run --driver openhands|temporal --run runs/<id>` — live Docker / server paths
 - `uv run ss assemble --run runs/<id>` — validate `result.json`
+- `uv run ss findings --run runs/<id>` — raw findings vs the validated conclusion
+- `uv run ss ui --run runs/<id>` — corpus and run review page (findings, synthesis, consultations)
 - `uv run ss ask --run runs/<id> --question "..."` — raise a consultation question
 - `uv run ss consult serve --run runs/<id> --runner fake` — offline panel
 - `uv run --python 3.13 --extra ag2 ss consult serve --run runs/<id> --runner ag2` — AG2 panel
 - `uv run ss mcp serve --run runs/<id> --transport stdio` — MCP tools
+- `.\scripts\run_all.ps1 -Drivers scripted,langgraph,crewai -Runs 3 -Llm fake` — comparison matrix
+- `uv run ss compare --root runs/compare --out reports/comparison.md` — compare runs
 - `uv run pytest` — tests
 - `uv run ruff check .` — lint
 - `uv run ruff format .` — format

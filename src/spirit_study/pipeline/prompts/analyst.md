@@ -30,7 +30,7 @@ Return one JSON object with this shape:
       "evidence": [{"kind": "occurrence", "ref": "greek_nt:Jhn.3.8#26:NKO"}],
       "confidence": "high|medium|low",
       "method": "sql-count|llm-interpretation|hybrid",
-      "stats": {"key": 0},
+      "stats": {"key": 0, "label": "categorical value"},
       "caveats": ["..."]
     }
   ],

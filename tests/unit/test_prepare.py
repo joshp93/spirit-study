@@ -5,10 +5,12 @@ from pathlib import Path
 
 import pytest
 
+from spirit_study.pipeline import prepare
 from spirit_study.pipeline.prepare import (
     default_spec,
     load_run,
     prepare_run,
+    resolve_run_dir,
     spec_hash,
 )
 
@@ -66,6 +68,24 @@ def make_connection() -> sqlite3.Connection:
     return connection
 
 
+def test_resolve_run_dir_accepts_project_relative_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    run_dir = project / "runs" / "demo"
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text("{}", encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setattr(prepare, "project_root", lambda: project)
+    monkeypatch.setattr(prepare, "runs_dir", lambda: project / "runs")
+    monkeypatch.chdir(elsewhere)
+
+    assert resolve_run_dir("runs/demo") == run_dir
+    assert resolve_run_dir("demo") == run_dir
+    assert resolve_run_dir(run_dir) == run_dir
+
+
 def test_spec_hash_excludes_approval_metadata() -> None:
     first = default_spec(approved=True)
     second = default_spec(approved=True)
@@ -85,6 +105,28 @@ def test_prepare_run_writes_frozen_files(tmp_path: Path) -> None:
     assert (tmp_path / "run-1" / "prompts" / "rendered" / "analyst_pack-001.txt").exists()
     assert len(manifest.prompts) == 4
     assert manifest.spec.content_hash == spec_hash(manifest.spec)
+
+
+def test_prepare_run_renders_a_compact_prompt(tmp_path: Path) -> None:
+    spec = default_spec(approved=True)
+    manifest = prepare_run(
+        make_connection(), tmp_path / "run-1", spec, token_budget=1000
+    )
+
+    prompt_path = (
+        tmp_path
+        / "run-1"
+        / "prompts"
+        / "rendered"
+        / "analyst_pack-001.txt"
+    )
+    text = prompt_path.read_text(encoding="utf-8")
+
+    assert manifest.packs[0].prompt_chars > 0
+    assert "τὸ πνεῦμα ὅπου θέλει πνεῖ" in text
+    assert "source_file" not in text
+    assert "source_line" not in text
+    assert "clause_ids" not in text
 
 
 def test_load_run_checks_hashes(tmp_path: Path) -> None:

@@ -31,6 +31,7 @@ class PackSummary(BaseModel):
     token_count: int
     passage_count: int
     occurrence_count: int
+    prompt_chars: int = 0
 
 
 class PromptRecord(BaseModel):

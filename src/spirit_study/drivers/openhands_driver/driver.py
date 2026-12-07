@@ -18,9 +18,9 @@ from spirit_study.contracts.finding import Finding
 from spirit_study.contracts.result import StudyResult
 from spirit_study.drivers.openhands_driver.endpoint import McpEndpoint
 from spirit_study.drivers.openhands_driver.runtime import (
-    DockerOpenHandsRuntime,
     OpenHandsRuntime,
     RuntimeSession,
+    SdkOpenHandsRuntime,
 )
 from spirit_study.drivers.result_builder import StageWindow, build_result
 from spirit_study.mcp.server import McpService
@@ -88,7 +88,7 @@ class OpenHandsDriver:
         runtime: OpenHandsRuntime | None = None,
         *,
         corpus_path: Path | None = None,
-        mcp_host: str = "127.0.0.1",
+        mcp_host: str | None = None,
         mcp_port: int = 0,
         mcp_public_host: str | None = None,
         mcp_url: str | None = None,
@@ -99,11 +99,16 @@ class OpenHandsDriver:
             raise ValueError("mcp_port must be zero (ephemeral) or positive")
         if max_rounds < 1:
             raise ValueError("max_rounds must be at least 1")
-        self.runtime = runtime or DockerOpenHandsRuntime()
+        live = runtime is None
+        self.runtime = runtime or SdkOpenHandsRuntime()
         self.corpus_path = Path(corpus_path) if corpus_path is not None else database_path()
-        self.mcp_host = mcp_host
+        self.mcp_host = mcp_host or ("0.0.0.0" if live else "127.0.0.1")
         self.mcp_port = mcp_port
-        self.mcp_public_host = mcp_public_host
+        self.mcp_public_host = (
+            mcp_public_host
+            if mcp_public_host is not None
+            else ("host.docker.internal" if live else None)
+        )
         self.mcp_url = mcp_url
         self.max_rounds = max_rounds
         self.consult_poll_seconds = consult_poll_seconds
