@@ -123,8 +123,17 @@ class OpenHandsDriver:
             ctx.llm,
             _DiscardBlackboard(),
             ledger,
+            events=ctx.events,
         )
-        ops = StageOps(ctx.run_id, ctx.spec, ctx.prompts, ctx.llm, ctx.blackboard, ledger)
+        ops = StageOps(
+            ctx.run_id,
+            ctx.spec,
+            ctx.prompts,
+            ctx.llm,
+            ctx.blackboard,
+            ledger,
+            events=ctx.events,
+        )
         started = _now()
 
         with self._endpoint(ctx) as mcp_url:

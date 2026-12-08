@@ -34,8 +34,8 @@ edit, not a code change.
 | **Verifier** | `gemini-flash` | 4, inside the driver | Fresh-context red team on a different model family; resolves every citation and absence claim; accepts or returns defects | Rewrite the definition itself, or verify on the same family as synthesis |
 | **Devil's advocate** | `qwen-max` | Consultation (3.5, optional) and final panel | Challenges the framing with a claim, counter-evidence and an alternative reading; records dissent | Vote away dissent, or do bulk analysis |
 | **Consultation panel** | `gemini-flash`, `deepseek-pro`, `qwen-max` | 3.5, optional and asynchronous | Bounded AG2 group chat on escalated questions; writes a `Consultation` entry | Run during the baseline comparison, or exceed its turn and token bound |
-| **Final panel** | `deepseek-pro`, `gemini-flash`, `qwen-max` | After the driver, in the spine (P14) | Cross-family discussion of the run's definitions and remaining disagreements | Add evidence that is not already on the blackboard |
-| **Thesis writer** | `deepseek-pro` | After the panel, in the spine (P14) | Writes the final document from agreed definitions and evidence references | Introduce a claim that is not traceable to a finding or definition |
+| **Final panel** | `deepseek-pro`, `gemini-flash`, `qwen-max` | After the driver, via `ss panel` | Cross-family discussion of the validated definition and remaining disagreements | Add evidence that is not already on the blackboard |
+| **Thesis writer** | `deepseek-pro` | After the panel, via `ss thesis` | Writes the final document from agreed definitions and evidence references | Introduce a claim that is not traceable to a finding or definition |
 | **Retrieval** | Python only | 0–1 | Fetches, aligns, computes coverage and packs; no LLM | Make a judgement about meaning |
 | **Assembler / audit** | Python only | After the driver | Validates `result.json`; rejects claims resting on editorial labels or absence claims without coverage | Fill in missing evidence |
 
@@ -43,8 +43,8 @@ The **driver itself is not a model**. It is the control-flow layer that decides 
 the analyst, synthesiser and verifier calls happen. The driver does not add an opinion; it
 adds scheduling, retries, checkpointing and observability.
 
-The final panel and thesis writer run once **after** the five-driver comparison, in the spine.
-They are not part of the driver's control flow and do not change the parity comparison. The
+The final panel and thesis writer run after the driver, in the spine: `ss panel`, then `ss thesis`,
+then `ss audit`. They are not part of the driver's control flow and do not change the parity comparison. The
 five-driver baseline itself uses analysts, one synthesiser and one verifier, with consultation
 switched off. Per-driver details are in [Drivers](DRIVERS.md).
 

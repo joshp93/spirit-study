@@ -124,6 +124,8 @@ Each run payload carries:
 | `definitions` | Raw `decision` entries that contain a definition, including revisions |
 | `verifications` | Verification rounds assembled into `result.json` |
 | `final_definition` | The validated definition, annotated with its pack coverage |
+| `panel` | The final-panel review (`panel.json`), with transcript, verdict, concerns and dissent |
+| `thesis` | The auditable thesis record (`thesis.json`) when one has been written |
 | `unresolved` | Unresolved disputes recorded in the result |
 
 Pack attribution is derived, not stored on the finding. A finding belongs to the pack that contains any
@@ -163,6 +165,9 @@ decisions from the blackboard, including revisions, and the verification rounds.
 
 Each verification check shows the target, verdict and reason; citation checks expand per target. Clicking
 a finding target opens it in the findings tab.
+
+When `panel.json` or `thesis.json` exists, the same tab shows the final panel verdict, transcript,
+concerns and dissent, and the thesis title, abstract, claim/section counts and dissent.
 
 ### Consultation panel
 

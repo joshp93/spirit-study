@@ -4,17 +4,32 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from typing import Any
 
 from spirit_study.config.env import Settings, load_settings
-from spirit_study.config.registry import load_profiles, resolve
+from spirit_study.config.registry import load_profiles, load_roles, resolve
 from spirit_study.contracts.consultation import PanelRequest, PanelResult
+from spirit_study.contracts.events import EventSink
 
-PARTICIPANTS = (
-    ("evidence-check", "gemini-flash"),
-    ("synthesis-view", "deepseek-pro"),
-    ("devils-advocate", "qwen-max"),
+PARTICIPANT_ROLES = (
+    ("evidence-check", "verification", "gemini-flash"),
+    ("synthesis-view", "synthesis", "deepseek-pro"),
+    ("devils-advocate", "devil_advocate", "qwen-max"),
 )
+
+
+def participant_profiles(
+    roles: dict[str, str | list[str]],
+) -> tuple[tuple[str, str], ...]:
+    """Resolve the consultation panel roles to model profiles."""
+    resolved: list[tuple[str, str]] = []
+    for name, role, default in PARTICIPANT_ROLES:
+        value = roles.get(role)
+        resolved.append((name, value if isinstance(value, str) else default))
+    return tuple(resolved)
+
 
 SYSTEM_MESSAGES = {
     "evidence-check": (
@@ -77,8 +92,21 @@ def _content(reply: object) -> str:
 class AG2PanelRunner:
     """Run the three-role consultation panel with AG2 Classic."""
 
-    def __init__(self, settings: Settings | None = None):
+    name = "ag2"
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        events: EventSink | None = None,
+    ):
         self.settings = settings or load_settings()
+        self.roles = load_roles()
+        self.events = events
+
+    def _emit(self, kind: str, **data: Any) -> None:
+        """Report one panel event when a sink is configured."""
+        if self.events is not None:
+            self.events.emit(kind, **data)
 
     def run(self, request: PanelRequest) -> PanelResult:
         """Debate one question and return a bounded transcript and conclusion."""
@@ -90,9 +118,10 @@ class AG2PanelRunner:
                 "extra: uv run --python 3.13 --extra ag2 ss consult serve ..."
             ) from exc
 
+        participants = participant_profiles(self.roles)
         configs = {
             profile_name: _llm_config(profile_name, self.settings, request.max_tokens)
-            for _name, profile_name in PARTICIPANTS
+            for _name, profile_name in participants
         }
         agents = [
             ConversableAgent(
@@ -101,7 +130,7 @@ class AG2PanelRunner:
                 llm_config=configs[profile_name],
                 human_input_mode="NEVER",
             )
-            for name, profile_name in PARTICIPANTS
+            for name, profile_name in participants
         ]
         group_chat = GroupChat(
             agents=agents,
@@ -124,9 +153,33 @@ class AG2PanelRunner:
             "first, then the synthesiser, then the devil's advocate. At the end, the "
             "moderator will ask for a structured conclusion."
         )
-        agents[0].initiate_chat(
-            manager, message=prompt, clear_history=True, silent=True
-        )
+        stop = threading.Event()
+        seen = [0]
+
+        def poll_messages() -> None:
+            while not stop.is_set():
+                messages = list(group_chat.messages)
+                for message in messages[seen[0] :]:
+                    self._emit(
+                        "panel_message",
+                        panel="consultation",
+                        question_id=question.question_id,
+                        speaker=str(message.get("name", "")),
+                        text=str(message.get("content", "")),
+                    )
+                    seen[0] += 1
+                time.sleep(0.2)
+
+        poller = None
+        if self.events is not None:
+            poller = threading.Thread(target=poll_messages, daemon=True)
+            poller.start()
+        try:
+            agents[0].initiate_chat(manager, message=prompt, clear_history=True, silent=True)
+        finally:
+            stop.set()
+            if poller is not None:
+                poller.join(timeout=2)
         transcript = [
             {
                 "speaker": str(message.get("name", "")),
@@ -150,9 +203,7 @@ class AG2PanelRunner:
             + "\n".join(f"{item['speaker']}: {item['content']}" for item in transcript)
             + "\n\nReturn the JSON conclusion."
         )
-        reply = summariser.generate_reply(
-            messages=[{"role": "user", "content": summary_prompt}]
-        )
+        reply = summariser.generate_reply(messages=[{"role": "user", "content": summary_prompt}])
         payload = _extract_json(_content(reply))
         if payload is None:
             conclusion = transcript[-1]["content"] if transcript else "No conclusion."
@@ -161,20 +212,12 @@ class AG2PanelRunner:
         else:
             conclusion = str(payload.get("conclusion", "No conclusion."))
             raw_confidence = str(payload.get("confidence", "low"))
-            confidence = (
-                raw_confidence
-                if raw_confidence in {"high", "medium", "low"}
-                else "low"
-            )
+            confidence = raw_confidence if raw_confidence in {"high", "medium", "low"} else "low"
             raw_dissent = payload.get("dissent", [])
-            dissent = (
-                [str(item) for item in raw_dissent]
-                if isinstance(raw_dissent, list)
-                else []
-            )
+            dissent = [str(item) for item in raw_dissent] if isinstance(raw_dissent, list) else []
         return PanelResult(
-            participants=[name for name, _profile in PARTICIPANTS],
-            model_profiles=[profile for _name, profile in PARTICIPANTS],
+            participants=[name for name, _profile in participants],
+            model_profiles=[profile for _name, profile in participants],
             transcript=transcript,
             conclusion=conclusion,
             confidence=confidence,  # type: ignore[arg-type]

@@ -12,14 +12,33 @@ def make_board(tmp_path: Path) -> Blackboard:
 
 def test_add_and_get_entry(tmp_path: Path) -> None:
     board = make_board(tmp_path)
-    entry = board.add(
-        "finding:one", "finding", "analyst", {"finding_id": "one"}
-    )
+    entry = board.add("finding:one", "finding", "analyst", {"finding_id": "one"})
     assert entry.run_id == "run-1"
     assert entry.kind == "finding"
     assert entry.status == "open"
     assert board.get("finding:one") == entry
     assert board.count(kind="finding") == 1
+    board.close()
+
+
+def test_add_is_idempotent(tmp_path: Path) -> None:
+    board = make_board(tmp_path)
+    first = board.add("finding:one", "finding", "analyst", {"n": 1})
+    second = board.add("finding:one", "finding", "analyst", {"n": 1})
+    assert first == second
+    assert board.count(kind="finding") == 1
+    board.close()
+
+
+def test_add_rejects_conflicting_payload(tmp_path: Path) -> None:
+    board = make_board(tmp_path)
+    board.add("finding:one", "finding", "analyst", {"n": 1})
+    try:
+        board.add("finding:one", "finding", "analyst", {"n": 2})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("conflicting payload was accepted")
     board.close()
 
 
@@ -62,12 +81,8 @@ def test_entries_filter_and_order(tmp_path: Path) -> None:
     board.add("finding:one", "finding", "analyst", {"n": 1})
     board.add("question:one", "question", "analyst", {"n": 2})
     board.resolve("finding:one", {})
-    assert [entry.entry_id for entry in board.entries(kind="finding")] == [
-        "finding:one"
-    ]
-    assert [entry.entry_id for entry in board.entries(status="open")] == [
-        "question:one"
-    ]
+    assert [entry.entry_id for entry in board.entries(kind="finding")] == ["finding:one"]
+    assert [entry.entry_id for entry in board.entries(status="open")] == ["question:one"]
     board.close()
 
 

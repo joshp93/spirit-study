@@ -18,6 +18,7 @@ class Consultation(BaseModel):
     question_id: str
     participants: list[str] = Field(min_length=1)
     model_profiles: list[str] = Field(min_length=1)
+    panel_runner: str = "unknown"
     transcript: list[dict[str, str]] = Field(default_factory=list)
     conclusion: str
     confidence: Literal["high", "medium", "low"]

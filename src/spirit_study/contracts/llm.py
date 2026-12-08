@@ -8,7 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from spirit_study.contracts.result import Usage
 
-Task = Literal["analyst", "synthesis", "verification"]
+Task = Literal["analyst", "synthesis", "verification", "writer"]
+
+
+class StreamingUnsupportedError(RuntimeError):
+    """The client or provider cannot stream this request."""
 
 
 class LLMMessage(BaseModel):

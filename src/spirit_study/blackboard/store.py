@@ -88,12 +88,26 @@ class Blackboard:
         parent_id: str | None = None,
         model_profile: str | None = None,
     ) -> BlackboardEntry:
-        """Append one entry and return it."""
+        """Append one entry, returning the existing entry when the ID already exists.
+
+        The operation is idempotent so a retried activity can safely repeat a
+        successful write whose acknowledgement was lost.
+
+        Raises:
+            ValueError: The same entry ID already exists with a different payload.
+        """
         timestamp = _now()
         with self._lock:
+            existing = self.get(entry_id)
+            if existing is not None:
+                if existing.payload != payload:
+                    raise ValueError(
+                        f"entry {entry_id!r} already exists with a different payload"
+                    )
+                return existing
             self._connection.execute(
                 """
-                INSERT INTO entry
+                INSERT OR IGNORE INTO entry
                     (entry_id, run_id, kind, status, owner, lease_expires_at,
                      parent_id, author_agent, model_profile, payload_json,
                      created_at, updated_at)
@@ -115,7 +129,12 @@ class Blackboard:
             entry = self.get(entry_id)
         if entry is None:
             raise RuntimeError(f"entry {entry_id} was not persisted")
+        if entry.payload != payload:
+            raise ValueError(
+                f"entry {entry_id!r} already exists with a different payload"
+            )
         return entry
+
 
     def set_run_id(self, run_id: str) -> None:
         """Record the run id used for entries added after this call."""

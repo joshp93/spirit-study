@@ -9,6 +9,12 @@ from spirit_study.contracts.definition import Definition
 from spirit_study.contracts.finding import EvidenceRef, Finding
 from spirit_study.contracts.llm import LLMRequest, LLMResponse
 from spirit_study.contracts.result import Usage
+from spirit_study.contracts.thesis import (
+    Thesis,
+    ThesisClaim,
+    ThesisSection,
+    ThesisSupport,
+)
 from spirit_study.contracts.verification import ClaimCheck, Verification
 
 
@@ -25,8 +31,7 @@ def _analyst_output(metadata: dict[str, str]) -> AnalystOutput:
     passage_ids = _ids(metadata.get("passage_ids"))
     occurrence_ids = _ids(metadata.get("occurrence_ids"))
     evidence = [
-        EvidenceRef(kind="occurrence", ref=occurrence_id)
-        for occurrence_id in occurrence_ids[:3]
+        EvidenceRef(kind="occurrence", ref=occurrence_id) for occurrence_id in occurrence_ids[:3]
     ]
     if not evidence:
         evidence = [EvidenceRef(kind="aggregate", ref=f"pack:{pack_id}")]
@@ -105,6 +110,61 @@ def _verification_output(metadata: dict[str, str]) -> Verification:
     )
 
 
+def _thesis_output(metadata: dict[str, str]) -> Thesis:
+    """Build a deterministic, fully traceable thesis for offline tests."""
+    finding_ids = _ids(metadata.get("finding_ids"))
+    consultation_ids = _ids(metadata.get("consultation_ids"))
+    definition_id = metadata.get("definition_id") or "fake-definition"
+    panel_id = metadata.get("panel_id")
+    support = [ThesisSupport(kind="finding", ref=finding_id) for finding_id in finding_ids[:2]]
+    support.append(ThesisSupport(kind="definition", ref=definition_id))
+    support.extend(
+        ThesisSupport(kind="consultation", ref=consultation_id)
+        for consultation_id in consultation_ids[:1]
+    )
+    if panel_id:
+        support.append(ThesisSupport(kind="panel", ref=panel_id))
+    raw_dissent = metadata.get("dissent")
+    dissent: list[str] = []
+    if raw_dissent:
+        try:
+            value = json.loads(raw_dissent)
+        except json.JSONDecodeError:
+            value = []
+        if isinstance(value, list):
+            dissent = [str(item) for item in value]
+    return Thesis(
+        thesis_id="fake-thesis",
+        title="An offline fixture thesis",
+        abstract=(
+            "This is a structural placeholder. It demonstrates that every thesis "
+            "claim can be traced to a recorded object."
+        ),
+        claims=[
+            ThesisClaim(
+                claim_id="c1",
+                statement=(
+                    "The validated definition is supported by the recorded "
+                    "findings and by the verification chain."
+                ),
+                support=support,
+            )
+        ],
+        sections=[
+            ThesisSection(
+                heading="Structural finding",
+                body=(
+                    "The offline fixture treats the definition as a placeholder "
+                    "for a real research conclusion [c1]."
+                ),
+                claim_ids=["c1"],
+            )
+        ],
+        limitations=["Offline fixture: not a research conclusion."],
+        dissent=dissent,
+    )
+
+
 class FakeLLM:
     """A deterministic LLM stand-in. It never performs network calls."""
 
@@ -116,6 +176,8 @@ class FakeLLM:
             text = _analyst_output(request.metadata).model_dump_json()
         elif request.task == "synthesis":
             text = _definition_output(request.metadata).model_dump_json()
+        elif request.task == "writer":
+            text = _thesis_output(request.metadata).model_dump_json()
         else:
             text = _verification_output(request.metadata).model_dump_json()
         prompt = "\n".join(message.content for message in request.messages)

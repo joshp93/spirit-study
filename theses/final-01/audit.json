@@ -1,0 +1,12 @@
+{
+  "checks": [
+    "result: 1 definitions, 1 verification rounds",
+    "blackboard: 57 findings",
+    "panel: revise \u00b7 8 transcript messages",
+    "thesis: 13 claims, 3 sections"
+  ],
+  "errors": [],
+  "generated_at": "2026-12-07T18:03:57.972236+00:00",
+  "run_id": "final-01",
+  "valid": true
+}

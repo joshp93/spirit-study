@@ -229,7 +229,14 @@ class CrewAIDriver:
             The assembled study result.
         """
         _configure_offline_crewai()
-        ops = StageOps(ctx.run_id, ctx.spec, ctx.prompts, ctx.llm, ctx.blackboard)
+        ops = StageOps(
+            ctx.run_id,
+            ctx.spec,
+            ctx.prompts,
+            ctx.llm,
+            ctx.blackboard,
+            events=ctx.events,
+        )
         session = StudySession(ops=ops)
         started = _now()
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -16,7 +18,11 @@ from spirit_study.config.registry import (
     load_roles,
     resolve,
 )
-from spirit_study.contracts.llm import LLMRequest, LLMResponse
+from spirit_study.contracts.llm import (
+    LLMRequest,
+    LLMResponse,
+    StreamingUnsupportedError,
+)
 from spirit_study.contracts.result import Usage
 from spirit_study.llm.model_id import strip_model_markers
 
@@ -131,6 +137,20 @@ def parse_usage(payload: dict[str, Any], profile: ModelProfile) -> Usage:
     )
 
 
+def estimate_stream_usage(
+    prompt: str, output: str, profile: ModelProfile
+) -> Usage:
+    """Estimate usage when a streaming provider omits the usage block."""
+    input_tokens = max(1, len(prompt) // 4)
+    output_tokens = max(1, len(output) // 4)
+    return Usage(
+        calls=1,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        estimated_cost_usd=estimate_cost(profile, input_tokens, output_tokens),
+    )
+
+
 def _is_budget_refusal(response: httpx.Response) -> bool:
     """Return whether a response indicates an exhausted account budget."""
     if response.status_code in BUDGET_STATUS_CODES:
@@ -231,6 +251,116 @@ class OpenAICompatibleClient:
             usage=parse_usage(payload, resolved.profile),
             model_profile=profile_name,
         )
+
+    def stream_complete(
+        self,
+        request: LLMRequest,
+        on_delta: Callable[[str, str], None],
+    ) -> LLMResponse:
+        """Stream one completion, sending text deltas to ``on_delta``.
+
+        Args:
+            request: The structured request.
+            on_delta: Receives ``(text, channel)`` for content and reasoning chunks.
+
+        Returns:
+            The accumulated reply and usage.
+
+        Raises:
+            StreamingUnsupportedError: The provider rejected the streaming request.
+        """
+        profile_name = self.roles.get(request.task)
+        if not isinstance(profile_name, str):
+            raise ProviderError(
+                f"no model profile assigned to task {request.task!r}"
+            )
+        resolved = resolve(profile_name, self.settings, self.profiles)
+        body = build_request_body(
+            resolved.profile, request, self.max_tokens, self.json_mode
+        )
+        body["stream"] = True
+        body["stream_options"] = {"include_usage": True}
+        prompt = "\n".join(message.content for message in request.messages)
+        content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        usage_payload: dict[str, Any] | None = None
+        finish_reason: str | None = None
+        try:
+            with self._http.stream(
+                "POST",
+                chat_completions_url(resolved.profile.base_url),
+                headers=auth_headers(resolved.api_key),
+                json=body,
+            ) as response:
+                if response.status_code >= 400:
+                    response.read()
+                    if (
+                        response.status_code in {400, 404, 405, 422}
+                        or response.status_code in RETRY_STATUS_CODES
+                        or response.status_code >= 500
+                    ):
+                        raise StreamingUnsupportedError(
+                            f"provider rejected streaming (HTTP {response.status_code})"
+                        )
+                    raise _response_error(response)
+                for raw_line in response.iter_lines():
+                    line = (
+                        raw_line.decode("utf-8", errors="replace")
+                        if isinstance(raw_line, bytes)
+                        else raw_line
+                    )
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if not data or data == "[DONE]":
+                        continue
+                    try:
+                        chunk = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(chunk.get("usage"), dict):
+                        usage_payload = chunk["usage"]
+                    for choice in chunk.get("choices") or []:
+                        delta = choice.get("delta") or {}
+                        reasoning = delta.get("reasoning_content")
+                        if reasoning:
+                            reasoning_parts.append(str(reasoning))
+                            on_delta(str(reasoning), "reasoning")
+                        content = delta.get("content")
+                        if isinstance(content, list):
+                            content = "".join(
+                                str(part.get("text", ""))
+                                for part in content
+                                if isinstance(part, dict)
+                            )
+                        if content:
+                            content_parts.append(str(content))
+                            on_delta(str(content), "content")
+                        if choice.get("finish_reason"):
+                            finish_reason = str(choice["finish_reason"])
+        except httpx.HTTPError as exc:
+            raise StreamingUnsupportedError(
+                f"streaming request failed: {exc}"
+            ) from exc
+        if not content_parts and not reasoning_parts:
+            raise StreamingUnsupportedError(
+                "provider returned no streaming deltas"
+            )
+        text = "".join(content_parts)
+        if not text.strip() and reasoning_parts:
+            raise ProviderError(
+                "model returned reasoning but no visible content; increase max_tokens"
+            )
+        if finish_reason == "length":
+            raise ProviderError(
+                "model output was truncated by max_tokens; increase the limit"
+            )
+        usage = (
+            parse_usage({"usage": usage_payload}, resolved.profile)
+            if usage_payload is not None
+            else estimate_stream_usage(prompt, text, resolved.profile)
+        )
+        return LLMResponse(text=text, usage=usage, model_profile=profile_name)
 
     def _post(
         self, resolved: ResolvedModel, body: dict[str, Any]

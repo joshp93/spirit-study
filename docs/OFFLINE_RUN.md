@@ -192,8 +192,10 @@ The P4–P7 tests cover:
 - compact pack-prompt projection and UTF-8 rendering;
 - one-shot contract repair retry;
 - comparison medians, spread and research-content parity;
-- run review payloads, pack attribution and consultation transcripts.
+- run review payloads, pack attribution and consultation transcripts;
+- final panel reviews, thesis traceability and audit failures;
+- idempotent blackboard writes and the live event log.
 
-`uv run pytest` reports **186 passed, 1 skipped** under Python 3.14; the CrewAI module is
-skipped because CrewAI requires 3.13. Its four tests pass under `.venv313`, so **190 tests**
+`uv run pytest` reports **197 passed, 1 skipped** under Python 3.14; the CrewAI module is
+skipped because CrewAI requires 3.13. Its four tests pass under `.venv313`, so **201 tests**
 run across the two environments. Ruff is clean in both.

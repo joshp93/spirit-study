@@ -90,6 +90,35 @@ def completion_response(
     )
 
 
+def test_stream_complete_accumulates_deltas_and_usage() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            text=(
+                'data: {"choices":[{"delta":{"content":"{\\"ok\\":"}}]}\n\n'
+                'data: {"choices":[{"delta":{"content":"true}"},'
+                '"finish_reason":"stop"}],"usage":{"prompt_tokens":10,'
+                '"completion_tokens":5}}\n\n'
+                "data: [DONE]\n\n"
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    deltas: list[tuple[str, str]] = []
+    response = make_client(handler).stream_complete(
+        make_request(), lambda text, channel: deltas.append((channel, text))
+    )
+
+    assert captured["body"]["stream"] is True
+    assert response.text == '{"ok":true}'
+    assert response.usage.input_tokens == 10
+    assert response.usage.output_tokens == 5
+    assert [item[1] for item in deltas] == ['{"ok":', "true}"]
+
+
 def test_client_strips_model_markers_and_meters_usage() -> None:
     captured: dict[str, Any] = {}
 

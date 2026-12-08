@@ -47,7 +47,12 @@ class ScriptedDriver:
     async def run(self, ctx: DriverContext) -> StudyResult:
         """Execute every pack, synthesise, verify and revise if needed."""
         ops = StageOps(
-            ctx.run_id, ctx.spec, ctx.prompts, ctx.llm, ctx.blackboard
+            ctx.run_id,
+            ctx.spec,
+            ctx.prompts,
+            ctx.llm,
+            ctx.blackboard,
+            events=ctx.events,
         )
         started = _now()
         findings = await self._analyse(ops, ctx)

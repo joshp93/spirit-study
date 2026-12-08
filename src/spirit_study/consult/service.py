@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass
 from typing import Protocol
@@ -19,6 +20,7 @@ from spirit_study.contracts.consultation import (
     PanelRequest,
     PanelResult,
 )
+from spirit_study.contracts.events import EventSink
 
 
 class PanelRunner(Protocol):
@@ -81,11 +83,20 @@ class ConsultationService:
         runner: PanelRunner,
         policy: ConsultationPolicy | None = None,
         agent_id: str = "consultation-service",
+        panel_runner: str | None = None,
+        events: EventSink | None = None,
     ):
         self.blackboard = blackboard
         self.runner = runner
         self.policy = policy or ConsultationPolicy()
         self.agent_id = agent_id
+        self.events = events
+        self.panel_runner = panel_runner or str(getattr(runner, "name", type(runner).__name__))
+
+    def _emit(self, kind: str, **data: object) -> None:
+        """Report one consultation event when a sink is configured."""
+        if self.events is not None:
+            self.events.emit(kind, **data)
 
     def _open_questions(self) -> list[tuple[BlackboardEntry, Question]]:
         """Return open questions with parsed payloads."""
@@ -108,8 +119,7 @@ class ConsultationService:
         if not self.policy.can_start(self._consultation_count()):
             return False
         return any(
-            self.policy.should_escalate(question)
-            for _entry, question in self._open_questions()
+            self.policy.should_escalate(question) for _entry, question in self._open_questions()
         )
 
     def process_once(self) -> ConsultationOutcome | None:
@@ -120,10 +130,13 @@ class ConsultationService:
         for entry, question in self._open_questions():
             if not self.policy.should_escalate(question):
                 continue
-            if not self.blackboard.claim(
-                entry.entry_id, self.agent_id, self.policy.lease_seconds
-            ):
+            if not self.blackboard.claim(entry.entry_id, self.agent_id, self.policy.lease_seconds):
                 continue
+            self._emit(
+                "consultation_start",
+                question_id=question.question_id,
+                complexity=question.complexity,
+            )
             try:
                 result = self.runner.run(
                     PanelRequest(
@@ -133,6 +146,11 @@ class ConsultationService:
                     )
                 )
             except Exception as exc:  # noqa: BLE001 - the error is recorded on the board
+                self._emit(
+                    "consultation_error",
+                    question_id=question.question_id,
+                    error=str(exc),
+                )
                 error_entry = self.blackboard.add(
                     f"consultation-error:{question.question_id}",
                     "decision",
@@ -149,6 +167,7 @@ class ConsultationService:
                 question_id=question.question_id,
                 participants=result.participants,
                 model_profiles=result.model_profiles,
+                panel_runner=self.panel_runner,
                 transcript=result.transcript,
                 conclusion=result.conclusion,
                 confidence=result.confidence,
@@ -167,6 +186,12 @@ class ConsultationService:
                 entry.entry_id,
                 {"consultation_entry_id": consultation_entry.entry_id},
             )
+            self._emit(
+                "consultation_end",
+                question_id=question.question_id,
+                conclusion=result.conclusion,
+                confidence=result.confidence,
+            )
             return ConsultationOutcome(question_entry, consultation_entry, result)
         return None
 
@@ -175,18 +200,24 @@ class ConsultationService:
         max_seconds: float = 300.0,
         idle_seconds: float = 5.0,
         poll_seconds: float = 0.5,
+        stop_event: threading.Event | None = None,
     ) -> list[ConsultationOutcome]:
-        """Process eligible questions until there is no work for an idle grace period."""
+        """Process eligible questions until idle or the stop event is set."""
         deadline = time.monotonic() + max_seconds
         last_activity = time.monotonic()
         outcomes: list[ConsultationOutcome] = []
         while time.monotonic() < deadline:
+            if stop_event is not None and stop_event.is_set():
+                break
             outcome = self.process_once()
             if outcome is not None:
                 outcomes.append(outcome)
                 last_activity = time.monotonic()
                 continue
             if self.has_eligible_questions():
+                time.sleep(poll_seconds)
+                continue
+            if stop_event is not None:
                 time.sleep(poll_seconds)
                 continue
             if time.monotonic() - last_activity >= idle_seconds:

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from spirit_study.contracts.blackboard import BlackboardProtocol
+from spirit_study.contracts.events import EventSink
 from spirit_study.contracts.lexeme import LexemeSpec
 from spirit_study.contracts.llm import LLMClient
 from spirit_study.contracts.prompts import PromptSource
@@ -28,6 +29,7 @@ class DriverContext:
     blackboard: BlackboardProtocol
     seed: int = 0
     consult_deadline_seconds: float = 0.0
+    events: EventSink | None = None
 
 
 class StudyDriver(Protocol):

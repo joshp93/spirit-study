@@ -181,7 +181,7 @@ Keep the token budget generous; DeepSeek Pro spends tokens on reasoning, so a ve
 | Chat + JSON + seed | `deepseek-flash`, `deepseek-pro`, `qwen-max` |
 | Tool calling + streaming (`--full`) | supported by all three |
 | `gemini-flash` | HTTP 402, prepayment credits depleted |
-| Test suite | 190 (186 + 4) |
+| Test suite | 201 (197 + 4) |
 
 **Exit evidence:** `ss probe --all` writes `reports/capability-matrix.json`, and
 `ss probe --profile ... --full` writes `reports/capability-matrix-full.json`. A missing
@@ -208,7 +208,7 @@ DeepSeek uses peak cache-miss rates, so the cost estimate is a conservative uppe
 | Default verification rounds | 2 |
 | Offline scripted calls | 7 |
 | Offline scripted result | valid; 1 definition, 1 round |
-| Test suite | 190 (186 + 4) |
+| Test suite | 201 (197 + 4) |
 
 **Exit evidence:** `runs/wave1-scripted` was prepared, run with
 `--driver scripted --llm fake`, and validated by `ss assemble`. `test_driver_parity.py`
@@ -325,7 +325,7 @@ verification rounds and usage, excluding only the driver name and stage timings.
 | OpenHands | 6 | default Python 3.14; fake runtime in tests |
 | Temporal | 4 | default Python 3.14; in-memory test server |
 
-- `uv run pytest` → **186 passed, 1 skipped** (the CrewAI module is skipped under 3.14).
+- `uv run pytest` → **197 passed, 1 skipped** (the CrewAI module is skipped under 3.14).
 - `UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 pytest tests/unit/test_crewai_driver.py`
   → **4 passed**.
 - Ruff is clean in both environments.
@@ -485,18 +485,35 @@ orchestration change?" The remaining P13 item is the separate consultation exper
 
 ### P14 — Role configuration, panel and thesis
 
-- [ ] Load `roles:` from `models.yaml` in the pipeline (the registry helper exists)
+- [x] Load `roles:` from `models.yaml` for the consultation panel, final panel and writer
 - [ ] Stage 1: DeepSeek only — run every driver, validate parity, measure real token use
 - [ ] Stage 2: enable Gemini verification within free-tier limits
 - [ ] Stage 3: enable Qwen as devil's advocate and panel challenger
-- [ ] Implement the final panel (AG2, all families + Qwen challenger) after the driver, in the spine
-- [ ] Implement the thesis writer (no new claims; evidence refs only)
-- [ ] Implement the document audit (every claim maps to a finding or definition)
+- [x] Implement the final panel (`ss panel`, AG2 across the configured panel families)
+- [x] Implement the thesis writer (`ss thesis`; every claim carries recorded references)
+- [x] Implement the document audit (`ss audit`: result, panel and thesis traceability)
 - [ ] Optional: role-sensitivity Latin square on one or two drivers
-- [ ] Record dissent in the final document
+- [x] Record dissent in the final document and the panel review
 
 **Exit:** changing the role setup requires only a `models.yaml` edit; the thesis document has traceable
-claims and a dissent appendix.
+claims and a dissent appendix. The staged live rollouts (DeepSeek only, Gemini, Qwen) remain runtime
+checks rather than code changes.
+
+### Hardening and observability ✅
+
+- [x] Idempotent blackboard writes: a retried activity returns the existing entry when the payload
+  matches, and rejects a conflicting payload.
+- [x] Consultation provenance: every consultation records `panel_runner` (`fake`, `ag2`, `human`), shown
+  in the review page.
+- [x] Project-root-relative run paths: `--run runs/compare/...` resolves correctly from any working
+  directory.
+- [x] Live tracing: `ss run --trace` streams model deltas and stage events to `runs/<id>/events.jsonl`;
+  `ss watch --run <id>` follows the same log from another terminal.
+- [x] Final-panel and thesis provenance: `panel.json` and `thesis.json` record roles, usage and every
+  claim reference.
+- [ ] OpenHands SDK agent conversation is not merged into the event stream yet; its synthesis and
+  verification calls are.
+- [ ] Temporal activities do not attach the event sink yet; watch the blackboard and `result.json`.
 
 ---
 

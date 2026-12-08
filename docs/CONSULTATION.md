@@ -181,6 +181,25 @@ A baseline run with `--consult off` shows its questions with no answer and expla
 processed by `ss consult serve`, or the separate `--consult on` experiment, shows the AG2 debate
 speaker by speaker.
 
+Every consultation records its `panel_runner` (`fake`, `ag2` or `human`). The review page shows it as
+a badge, so an offline fixture transcript cannot be mistaken for a live AG2 debate.
+
+## Final panel
+
+After verification, `ss panel` runs a **separate** cross-family review of the validated definition. It
+uses the `panel` list in `models.yaml`, plus `devil_advocate`, and writes `panel.json` with the
+transcript, verdict (`accept`, `accept_with_concerns`, `revise` or `reject`), confidence, concerns and
+dissent.
+
+```powershell
+uv run ss panel --run runs/<id> --runner fake
+UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 --extra ag2 `
+  ss panel --run runs/<id> --runner ag2
+```
+
+This is not a sixth driver and it does not alter `result.json`. It is the research review step used by
+the thesis writer and the audit.
+
 ## Worked example
 
 An analyst examining Ezekiel 37 sees the lexeme used in a vision of dry bones and is unsure

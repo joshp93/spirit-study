@@ -194,6 +194,7 @@ def _consultation_records(board: Blackboard) -> list[dict[str, Any]]:
                 "question_id": str(payload.get("question_id", "")),
                 "participants": [str(item) for item in payload.get("participants") or []],
                 "model_profiles": [str(item) for item in payload.get("model_profiles") or []],
+                "panel_runner": str(payload.get("panel_runner", "unknown")),
                 "transcript": [
                     item for item in payload.get("transcript") or [] if isinstance(item, dict)
                 ],
@@ -239,6 +240,14 @@ def _result(run_dir: Path) -> Any | None:
     """Load ``result.json`` when the run has been assembled."""
     path = run_dir / "result.json"
     return load_result(path) if path.exists() else None
+
+
+def _json_file(path: Path) -> dict[str, Any] | None:
+    """Load an optional JSON artefact."""
+    if not path.exists():
+        return None
+    value = json.loads(path.read_text(encoding="utf-8"))
+    return value if isinstance(value, dict) else None
 
 
 def _link_consultations(
@@ -415,6 +424,8 @@ def build_run_payload(
         "definitions": definitions,
         "verifications": _verification_records(result, findings),
         "final_definition": final_payload,
+        "panel": _json_file(run_dir / "panel.json"),
+        "thesis": _json_file(run_dir / "thesis.json"),
         "unresolved": (list(result.unresolved_disputes) if result is not None else []),
     }
 

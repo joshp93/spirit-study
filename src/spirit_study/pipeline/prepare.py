@@ -342,6 +342,8 @@ def resolve_run_dir(value: str | Path) -> Path:
     project_path = project_root() / path
     if project_path.exists():
         return project_path
+    if path.parts and path.parts[0] == runs_dir().name:
+        return runs_dir().joinpath(*path.parts[1:])
     return runs_dir() / str(value)
 
 

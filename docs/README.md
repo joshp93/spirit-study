@@ -172,6 +172,20 @@ uv run ss assemble --run runs/test-offline
 uv run ss findings --run runs/compare/scripted/run-01
 uv run ss findings --root runs/compare --out reports/findings-live.md
 
+# Watch a run live (two terminals)
+uv run ss run --driver scripted --llm live --run runs/test-offline --trace --force
+uv run ss watch --run runs/test-offline
+
+# One command: prepare, run, panel, thesis, audit and open the review UI
+uv run ss study --out runs/study-01 --panel-runner fake
+.\scripts\study.ps1 -Out runs/study-01 -PanelRunner fake
+.\scripts\study.ps1 -Out runs/study-01 -Consult
+
+# Final panel, auditable thesis and structural audit
+uv run ss panel --run runs/test-offline --runner fake
+uv run ss thesis --run runs/test-offline --llm fake
+uv run ss audit --run runs/test-offline
+
 # OpenHands needs Docker; Temporal needs the server on localhost:7233
 uv run ss run --driver openhands --run runs/test-offline --force
 uv run ss run --driver temporal --run runs/test-offline --force
@@ -204,6 +218,8 @@ The build is described step by step, including the problems encountered, in
 | [Consultation panel](CONSULTATION.md) | Who answers blackboard questions, and how the async panel works |
 | [Offline run](OFFLINE_RUN.md) | Prepared runs, the blackboard, MCP tools and the fake driver |
 | [Review tool](REVIEW_TOOL.md) | The corpus and run review page |
+| [Observability](OBSERVABILITY.md) | Live event tracing and the `ss watch` stream |
+| [One-command study](STUDY.md) | Prepare, run, panel, thesis, audit and UI in one command |
 | [Dataset build](DATASET_BUILD.md) | Every build stage and the challenges faced |
 | [Terminology](TERMINOLOGY.md) | Phase-specific terms, disambiguated |
 

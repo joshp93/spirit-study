@@ -22,7 +22,10 @@ class FakeDriver:
 
     async def run(self, ctx: DriverContext) -> StudyResult:
         """Execute every pack, synthesise once and verify once."""
-        ops = StageOps(ctx.run_id, ctx.spec, ctx.prompts, ctx.llm, ctx.blackboard)
+        ops = StageOps(
+            ctx.run_id, ctx.spec, ctx.prompts, ctx.llm, ctx.blackboard,
+            events=ctx.events,
+        )
         started = _now()
         findings = []
         for pack in sorted(ctx.packs, key=lambda item: item.pack_id):

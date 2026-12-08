@@ -84,6 +84,7 @@ def test_resolve_run_dir_accepts_project_relative_path(
     assert resolve_run_dir("runs/demo") == run_dir
     assert resolve_run_dir("demo") == run_dir
     assert resolve_run_dir(run_dir) == run_dir
+    assert resolve_run_dir("runs/missing") == project / "runs" / "missing"
 
 
 def test_spec_hash_excludes_approval_metadata() -> None:
@@ -103,7 +104,7 @@ def test_prepare_run_writes_frozen_files(tmp_path: Path) -> None:
     assert (tmp_path / "run-1" / "blackboard.sqlite").exists()
     assert (tmp_path / "run-1" / "prompts" / "analyst.md").exists()
     assert (tmp_path / "run-1" / "prompts" / "rendered" / "analyst_pack-001.txt").exists()
-    assert len(manifest.prompts) == 4
+    assert len(manifest.prompts) == 5
     assert manifest.spec.content_hash == spec_hash(manifest.spec)
 
 

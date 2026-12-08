@@ -15,12 +15,20 @@ is written once; drivers differ only in control flow.
 - `uv run ss run --driver scripted|langgraph --llm fake --run runs/<id>` — offline drivers
 - `UV_PROJECT_ENVIRONMENT=.venv313 uv run --python 3.13 --extra crewai ss run --driver crewai --llm fake --run runs/<id>` — CrewAI driver
 - `uv run ss run --driver openhands|temporal --run runs/<id>` — live Docker / server paths
+- `uv run ss run --trace --run runs/<id>` — stream model output and stage events
+- `uv run ss watch --run runs/<id>` — follow a run's live event log in another terminal
+- `uv run ss study --out runs/<id>` — prepare, run, panel, thesis, audit and open the UI
+- `.\scripts\study.ps1 -Out runs/<id> -Consult` — the same under the AG2 Python 3.13 environment
 - `uv run ss assemble --run runs/<id>` — validate `result.json`
 - `uv run ss findings --run runs/<id>` — raw findings vs the validated conclusion
+- `uv run ss panel --run runs/<id> --runner fake` — final panel review (AG2 under 3.13)
+- `uv run ss thesis --run runs/<id>` — auditable thesis from recorded evidence
+- `uv run ss audit --run runs/<id>` — result, panel and thesis traceability audit
 - `uv run ss ui --run runs/<id>` — corpus and run review page (findings, synthesis, consultations)
 - `uv run ss ask --run runs/<id> --question "..."` — raise a consultation question
 - `uv run ss consult serve --run runs/<id> --runner fake` — offline panel
 - `uv run --python 3.13 --extra ag2 ss consult serve --run runs/<id> --runner ag2` — AG2 panel
+- `uv run --python 3.13 --extra ag2 ss panel --run runs/<id> --runner ag2` — AG2 final panel
 - `uv run ss mcp serve --run runs/<id> --transport stdio` — MCP tools
 - `.\scripts\run_all.ps1 -Drivers scripted,langgraph,crewai -Runs 3 -Llm fake` — comparison matrix
 - `uv run ss compare --root runs/compare --out reports/comparison.md` — compare runs

@@ -350,6 +350,7 @@ def _run_section(run: RunFindings) -> list[str]:
                     f"#### `{consultation.get('consultation_id', '')}`",
                     "",
                     f"- **Question:** `{consultation.get('question_id', '')}`",
+                    f"- **Panel runner:** {consultation.get('panel_runner', 'unknown')}",
                     f"- **Conclusion:** {consultation.get('conclusion', '')}",
                     f"- **Confidence:** {consultation.get('confidence', '')}",
                     f"- **Participants:** {participants or '—'}",

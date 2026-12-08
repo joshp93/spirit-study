@@ -17,7 +17,7 @@ VARIABLES = {
 
 def test_registry_lists_expected_templates() -> None:
     registry = PromptRegistry()
-    assert registry.names() == ["analyst", "synthesis", "verification"]
+    assert registry.names() == ["analyst", "synthesis", "thesis", "verification"]
 
 
 def test_render_is_deterministic_and_hashes_content() -> None:
@@ -48,7 +48,7 @@ def test_missing_variable_raises() -> None:
 def test_copy_to_run_directory(tmp_path: Path) -> None:
     registry = PromptRegistry()
     records = registry.copy_to(tmp_path)
-    assert len(records) == 3
+    assert len(records) == 4
     assert (tmp_path / "analyst.md").exists()
     reloaded = PromptRegistry(tmp_path)
     assert reloaded.names() == registry.names()

@@ -8,6 +8,7 @@ from spirit_study.contracts.consultation import PanelRequest, PanelResult
 class FakePanelRunner:
     """A panel that returns a fixed, auditable transcript without a network call."""
 
+    name = "fake"
     participants = ("gemini-flash", "deepseek-pro", "qwen-max")
 
     def run(self, request: PanelRequest) -> PanelResult:

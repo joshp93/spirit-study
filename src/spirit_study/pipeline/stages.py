@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections import Counter
 from collections.abc import Callable
 
@@ -12,9 +13,16 @@ from spirit_study.consult.service import wait_for_consultations
 from spirit_study.contracts.analyst import AnalystInput, AnalystOutput
 from spirit_study.contracts.blackboard import BlackboardProtocol
 from spirit_study.contracts.definition import Definition
+from spirit_study.contracts.events import EventSink
 from spirit_study.contracts.finding import Finding
 from spirit_study.contracts.lexeme import LexemeSpec
-from spirit_study.contracts.llm import LLMClient, LLMMessage, LLMRequest, LLMResponse
+from spirit_study.contracts.llm import (
+    LLMClient,
+    LLMMessage,
+    LLMRequest,
+    LLMResponse,
+    StreamingUnsupportedError,
+)
 from spirit_study.contracts.prompts import PromptSource
 from spirit_study.contracts.result import Usage
 from spirit_study.contracts.run import Pack
@@ -59,6 +67,7 @@ class StageOps:
         llm: LLMClient,
         blackboard: BlackboardProtocol,
         ledger: BudgetLedger | None = None,
+        events: EventSink | None = None,
     ):
         self.run_id = run_id
         self.spec = spec
@@ -66,6 +75,12 @@ class StageOps:
         self.llm = llm
         self.blackboard = blackboard
         self.ledger = ledger or BudgetLedger()
+        self.events = events
+
+    def _emit(self, kind: str, **data: object) -> None:
+        """Report one progress event when a sink is configured."""
+        if self.events is not None:
+            self.events.emit(kind, **data)
 
     def usage_for(self, stage: str) -> Usage:
         """Return accumulated usage for one stage."""
@@ -82,16 +97,69 @@ class StageOps:
         prompt: str,
         metadata: dict[str, str],
     ) -> LLMResponse:
-        """Send one structured request and accumulate its usage."""
-        response = self.llm.complete(
-            LLMRequest(
-                task=task,  # type: ignore[arg-type]
-                messages=[LLMMessage(role="user", content=prompt)],
-                metadata=metadata,
-            )
+        """Send one structured request, stream when possible and record usage."""
+        request = LLMRequest(
+            task=task,  # type: ignore[arg-type]
+            messages=[LLMMessage(role="user", content=prompt)],
+            metadata=metadata,
         )
+        label = (
+            metadata.get("pack_id")
+            or metadata.get("definition_id")
+            or metadata.get("round", "")
+        )
+        self._emit("call_start", task=task, label=label, metadata=metadata)
+        started = time.monotonic()
+        streamed = False
+        on_delta, flush = self._delta_sink(task, label)
+        try:
+            stream_method = getattr(self.llm, "stream_complete", None)
+            if self.events is not None and callable(stream_method):
+                try:
+                    response = stream_method(request, on_delta=on_delta)
+                    streamed = True
+                except StreamingUnsupportedError:
+                    response = self.llm.complete(request)
+            else:
+                response = self.llm.complete(request)
+        finally:
+            flush()
         self.ledger.record(task, response.usage)
+        self._emit(
+            "call_end",
+            task=task,
+            label=label,
+            model_profile=response.model_profile,
+            usage=response.usage.model_dump(mode="json"),
+            seconds=round(time.monotonic() - started, 1),
+            streamed=streamed,
+            text=None if streamed else response.text,
+        )
         return response
+
+    def _delta_sink(
+        self, task: str, label: str
+    ) -> tuple[Callable[..., None], Callable[[], None]]:
+        """Return a throttled delta callback and a flush function."""
+        buffer: list[tuple[str, str]] = []
+        last = [time.monotonic()]
+
+        def flush() -> None:
+            for channel, text in buffer:
+                self._emit(
+                    "delta", task=task, label=label, channel=channel, text=text
+                )
+            buffer.clear()
+            last[0] = time.monotonic()
+
+        def on_delta(text: str, channel: str = "content") -> None:
+            if not text:
+                return
+            buffer.append((channel, text))
+            if time.monotonic() - last[0] >= 0.25:
+                flush()
+
+        return on_delta, flush
 
     def _parse_with_repair[OutputT](
         self,
@@ -131,6 +199,7 @@ class StageOps:
 
     def analyse(self, pack: Pack) -> list[Finding]:
         """Render the analyst prompt, call the model and write findings."""
+        self._emit("pack_start", pack_id=pack.pack_id)
         pack_payload = pack_json(pack)
         prompt = self.prompts.render(
             "analyst",
@@ -195,6 +264,13 @@ class StageOps:
                 model_profile=response.model_profile,
             )
             self.blackboard.resolve(entry.entry_id, {})
+            self._emit(
+                "finding",
+                finding_id=finding.finding_id,
+                analyst=finding.analyst,
+                confidence=finding.confidence,
+                claim=finding.claim,
+            )
         for question in output.questions:
             self.blackboard.add(
                 entry_id=f"question:{pack.pack_id}:{question.question_id}",
@@ -202,6 +278,12 @@ class StageOps:
                 author_agent=f"analyst-{pack.pack_id}",
                 payload=question.model_dump(mode="json"),
                 model_profile=response.model_profile,
+            )
+            self._emit(
+                "question",
+                question_id=question.question_id,
+                complexity=question.complexity,
+                why=question.why_it_matters,
             )
         return list(output.findings)
 
@@ -211,9 +293,21 @@ class StageOps:
         poll_seconds: float = 0.5,
     ) -> list[str]:
         """Wait for outstanding questions and return any that remain unresolved."""
-        return wait_for_consultations(
+        pending = [
+            entry.entry_id
+            for entry in self.blackboard.entries(kind="question")
+            if entry.status in {"open", "investigating"}
+        ]
+        self._emit(
+            "consultation_wait",
+            pending=len(pending),
+            deadline=deadline_seconds,
+        )
+        unresolved = wait_for_consultations(
             self.blackboard, deadline_seconds, poll_seconds
         )
+        self._emit("consultation_result", unresolved=len(unresolved))
+        return unresolved
 
     def synthesise(
         self,
@@ -338,6 +432,13 @@ class StageOps:
             model_profile=response.model_profile,
         )
         self.blackboard.resolve(entry.entry_id, {})
+        self._emit(
+            "definition",
+            definition_id=definition.definition_id,
+            confidence=definition.confidence,
+            findings=len(definition.supporting_findings),
+            occurrences=len(definition.supporting_occurrences),
+        )
         return definition
 
     def verify(
@@ -435,6 +536,12 @@ class StageOps:
             model_profile=response.model_profile,
         )
         self.blackboard.resolve(entry.entry_id, {})
+        self._emit(
+            "verification",
+            round=verification.round,
+            blocking=len(verification.blocking_issues),
+            checks=len(verification.checks),
+        )
         return verification
 
     def finding_counts(self) -> dict[str, int]:

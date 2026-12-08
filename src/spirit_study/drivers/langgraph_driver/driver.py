@@ -45,7 +45,14 @@ class LangGraphDriver:
         Returns:
             A validated study result.
         """
-        ops = StageOps(ctx.run_id, ctx.spec, ctx.prompts, ctx.llm, ctx.blackboard)
+        ops = StageOps(
+            ctx.run_id,
+            ctx.spec,
+            ctx.prompts,
+            ctx.llm,
+            ctx.blackboard,
+            events=ctx.events,
+        )
         graph = build_study_graph(ops, ctx, self.max_rounds, self._checkpointer)
         config = {"configurable": {"thread_id": thread_id(ctx)}}
         state = await asyncio.to_thread(self._invoke, graph, config)
@@ -117,7 +124,14 @@ def assemble_result(
 
 def _seeded_ops(ctx: DriverContext, state: StudyState) -> StageOps:
     """Rebuild stage operations with usage recorded in graph state."""
-    ops = StageOps(ctx.run_id, ctx.spec, ctx.prompts, ctx.llm, ctx.blackboard)
+    ops = StageOps(
+            ctx.run_id,
+            ctx.spec,
+            ctx.prompts,
+            ctx.llm,
+            ctx.blackboard,
+            events=ctx.events,
+        )
     for stage, usage in state["usage_by_stage"].items():
         ops.ledger.record(stage, Usage.model_validate(usage))
     return ops

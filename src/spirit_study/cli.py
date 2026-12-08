@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import webbrowser
 from pathlib import Path
@@ -195,9 +196,7 @@ def ui(
     output: Annotated[Path | None, typer.Option("--output")] = None,
     run: Annotated[list[Path] | None, typer.Option("--run")] = None,
     runs_root: Annotated[Path | None, typer.Option("--runs-root")] = None,
-    corpus_only: Annotated[
-        bool, typer.Option("--corpus-only/--no-corpus-only")
-    ] = False,
+    corpus_only: Annotated[bool, typer.Option("--corpus-only/--no-corpus-only")] = False,
 ) -> None:
     """Generate a self-contained HTML review of context data and run output."""
     from spirit_study.config.paths import project_root, runs_dir
@@ -401,9 +400,7 @@ def prepare_run(
     token_budget: int = typer.Option(20_000, "--token-budget"),
     seed: int = typer.Option(0, "--seed"),
     approve: bool = typer.Option(False, "--approve", help="Approve the scope."),
-    force: bool = typer.Option(
-        False, "--force", help="Replace an existing run directory."
-    ),
+    force: bool = typer.Option(False, "--force", help="Replace an existing run directory."),
 ) -> None:
     """Prepare a frozen run directory from an approved lexeme spec."""
     import json
@@ -449,9 +446,7 @@ def prepare_run(
             raise typer.Exit(code=1)
         if any(target.iterdir()):
             if not force:
-                console.print(
-                    f"[red]{target} already exists; pass --force to replace it[/red]"
-                )
+                console.print(f"[red]{target} already exists; pass --force to replace it[/red]")
                 raise typer.Exit(code=1)
             shutil.rmtree(target)
     target.mkdir(parents=True, exist_ok=True)
@@ -478,9 +473,7 @@ def prepare_run(
         f"spec: {manifest.spec_hash[:12]}  packs-hash: {manifest.packs_hash[:12]}"
     )
     console.print(f"prompts: {len(manifest.prompts)}")
-    largest_prompt = max(
-        (pack.prompt_chars for pack in manifest.packs), default=0
-    )
+    largest_prompt = max((pack.prompt_chars for pack in manifest.packs), default=0)
     console.print(f"largest analyst payload: {largest_prompt:,} chars")
 
 
@@ -488,9 +481,7 @@ def prepare_run(
 def run(
     driver: str = typer.Option("fake", "--driver"),
     run_id: str = typer.Option(..., "--run"),
-    llm: str = typer.Option(
-        "auto", "--llm", help="Model client: auto, fake or live."
-    ),
+    llm: str = typer.Option("auto", "--llm", help="Model client: auto, fake or live."),
     consult: bool = typer.Option(
         False, "--consult/--no-consult", help="Wait for consultation answers."
     ),
@@ -499,6 +490,9 @@ def run(
     ),
     force: bool = typer.Option(
         False, "--force", help="Clear the blackboard and replace result.json."
+    ),
+    trace: bool = typer.Option(
+        False, "--trace/--no-trace", help="Stream model output and stage events."
     ),
 ) -> None:
     """Execute stages 2-4 with a chosen driver."""
@@ -530,17 +524,24 @@ def run(
         raise typer.Exit(code=1)
     result_path = run_dir / "result.json"
     if result_path.exists() and not force:
-        console.print(
-            f"[red]{result_path} already exists; pass --force to rerun[/red]"
-        )
+        console.print(f"[red]{result_path} already exists; pass --force to rerun[/red]")
         raise typer.Exit(code=1)
 
     deadline = consult_deadline if consult_deadline > 0 else (60.0 if consult else 0.0)
     manifest, packs = load_run(run_dir)
+    events = None
+    if trace:
+        from spirit_study.report.events import EventLog
+
+        events = EventLog(run_dir / "events.jsonl", echo=True)
+        events.emit(
+            "run_start",
+            run_id=manifest.run_id,
+            driver=driver,
+            llm=llm,
+        )
     prompts = PromptRegistry(run_dir / "prompts")
-    blackboard = Blackboard(
-        run_dir / "blackboard.sqlite", run_id=manifest.run_id
-    )
+    blackboard = Blackboard(run_dir / "blackboard.sqlite", run_id=manifest.run_id)
     if force:
         blackboard.reset()
     context = DriverContext(
@@ -554,11 +555,18 @@ def run(
         blackboard=blackboard,
         seed=manifest.seed,
         consult_deadline_seconds=deadline,
+        events=events,
     )
     try:
-        with console.status(f"running driver {driver}..."):
+        if trace:
             result = asyncio.run(runner.run(context))
+        else:
+            with console.status(f"running driver {driver}..."):
+                result = asyncio.run(runner.run(context))
     except ProviderRefusedError as exc:
+        if events is not None:
+            events.emit("run_error", error=str(exc))
+            events.close()
         console.print(f"[red]{exc}[/red]")
         console.print(
             "[yellow]The blackboard is preserved; rerun with --force once the "
@@ -566,11 +574,24 @@ def run(
         )
         raise typer.Exit(code=2) from None
     except BudgetExceeded as exc:
+        if events is not None:
+            events.emit("run_error", error=str(exc))
+            events.close()
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=2) from None
     except ProviderError as exc:
+        if events is not None:
+            events.emit("run_error", error=str(exc))
+            events.close()
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from None
+    if events is not None:
+        events.emit(
+            "run_end",
+            calls=result.usage_total.calls,
+            cost=result.usage_total.estimated_cost_usd,
+        )
+        events.close()
     write_result(result, result_path)
     blackboard.close()
     console.print(
@@ -580,6 +601,296 @@ def run(
     console.print(f"content hash: {result_content_hash(result)[:16]}")
     console.print(f"result: {result_path}")
     console.print(f"corpus db: {database_path()}")
+
+
+@app.command()
+def watch(
+    run_id: str = typer.Option(..., "--run"),
+    follow: bool = typer.Option(True, "--follow/--no-follow"),
+    from_start: bool = typer.Option(True, "--from-start/--no-from-start"),
+    tail: int = typer.Option(0, "--tail", help="Print the last N events before following."),
+) -> None:
+    """Follow a run's live event stream."""
+    from spirit_study.pipeline.prepare import resolve_run_dir
+    from spirit_study.report.events import tail_events
+
+    run_dir = resolve_run_dir(run_id)
+    if not (run_dir / "run.json").exists():
+        console.print(f"[red]no prepared run at {run_dir}; prepare the run first[/red]")
+        raise typer.Exit(code=1)
+    path = run_dir / "events.jsonl"
+    console.print(f"[dim]watching {path}[/dim]")
+    with contextlib.suppress(KeyboardInterrupt):
+        tail_events(path, follow=follow, from_start=from_start, tail=tail)
+
+
+@app.command()
+def study(
+    out: Annotated[Path, typer.Option("--out")] = Path("runs/study-01"),
+    driver: str = typer.Option("scripted", "--driver"),
+    llm: str = typer.Option("live", "--llm"),
+    consult: bool = typer.Option(False, "--consult/--no-consult"),
+    consult_runner: str = typer.Option("ag2", "--consult-runner"),
+    panel_runner: str = typer.Option("ag2", "--panel-runner"),
+    thesis_llm: str = typer.Option("live", "--thesis-llm"),
+    token_budget: int = typer.Option(20_000, "--token-budget"),
+    consult_deadline: float = typer.Option(300.0, "--consult-deadline"),
+    max_rounds: int = typer.Option(2, "--max-rounds"),
+    force: bool = typer.Option(False, "--force/--no-force"),
+    no_ui: bool = typer.Option(False, "--no-ui/--ui"),
+) -> None:
+    """Prepare, run, assemble, panel, write the thesis and open the review UI."""
+    import asyncio
+    import shutil
+    import threading
+
+    from spirit_study.blackboard.store import Blackboard
+    from spirit_study.budget.ledger import BudgetExceeded
+    from spirit_study.config.paths import project_root
+    from spirit_study.consult.ag2_panel import AG2PanelRunner
+    from spirit_study.consult.fake_panel import FakePanelRunner
+    from spirit_study.consult.final_panel import (
+        AG2FinalPanelRunner,
+        FakeFinalPanelRunner,
+    )
+    from spirit_study.consult.policy import ConsultationPolicy
+    from spirit_study.consult.service import ConsultationService
+    from spirit_study.contracts.driver import DriverContext
+    from spirit_study.drivers.registry import get_driver
+    from spirit_study.llm.openai_compat import (
+        OpenAICompatibleClient,
+        ProviderError,
+        ProviderRefusedError,
+    )
+    from spirit_study.pipeline.assemble import (
+        validate_result,
+        write_result,
+    )
+    from spirit_study.pipeline.audit import audit_run
+    from spirit_study.pipeline.fake import FakeLLM
+    from spirit_study.pipeline.panel import run_panel
+    from spirit_study.pipeline.prepare import (
+        default_spec,
+        load_run,
+        prepare_run,
+    )
+    from spirit_study.pipeline.prompts import PromptRegistry
+    from spirit_study.pipeline.thesis import generate_thesis, publish_thesis
+    from spirit_study.report.events import EventLog
+    from spirit_study.report.review import generate_review
+    from spirit_study.store.db import connect
+
+    if llm not in {"live", "fake"}:
+        console.print("[red]--llm must be live or fake[/red]")
+        raise typer.Exit(code=1)
+    if thesis_llm not in {"live", "fake"}:
+        console.print("[red]--thesis-llm must be live or fake[/red]")
+        raise typer.Exit(code=1)
+    if consult_runner not in {"ag2", "fake"}:
+        console.print("[red]--consult-runner must be ag2 or fake[/red]")
+        raise typer.Exit(code=1)
+    if panel_runner not in {"ag2", "fake", "none"}:
+        console.print("[red]--panel-runner must be ag2, fake or none[/red]")
+        raise typer.Exit(code=1)
+
+    def require_ag2(label: str) -> None:
+        try:
+            import autogen  # noqa: F401
+        except ImportError:
+            console.print(
+                f"[red]{label} requires AG2 Classic. Run with Python 3.13 and "
+                "the ag2 extra, or choose a fake runner.[/red]"
+            )
+            raise typer.Exit(code=1) from None
+
+    if consult and consult_runner == "ag2":
+        require_ag2("--consult --consult-runner ag2")
+    if panel_runner == "ag2":
+        require_ag2("--panel-runner ag2")
+
+    out = Path(out)
+    if out.exists() and not force:
+        console.print(f"[red]{out} already exists; pass --force[/red]")
+        raise typer.Exit(code=1)
+    if force and out.exists():
+        shutil.rmtree(out)
+
+    connection = connect()
+    try:
+        prepare_run(
+            connection,
+            out,
+            default_spec(approved=True),
+            token_budget=token_budget,
+        )
+    finally:
+        connection.close()
+    manifest, packs = load_run(out)
+    events = EventLog(out / "events.jsonl", echo=True)
+    events.emit(
+        "run_start",
+        run_id=manifest.run_id,
+        driver=driver,
+        llm=llm,
+        consult=consult,
+    )
+    blackboard = Blackboard(out / "blackboard.sqlite", run_id=manifest.run_id)
+    client = FakeLLM() if llm == "fake" else OpenAICompatibleClient()
+    context = DriverContext(
+        run_id=manifest.run_id,
+        run_dir=out,
+        spec=manifest.spec,
+        blackboard_path=out / "blackboard.sqlite",
+        packs=packs,
+        prompts=PromptRegistry(out / "prompts"),
+        llm=client,
+        blackboard=blackboard,
+        seed=manifest.seed,
+        consult_deadline_seconds=consult_deadline if consult else 0.0,
+        events=events,
+    )
+    stop_event: threading.Event | None = None
+    consult_thread: threading.Thread | None = None
+    if consult:
+        panel = AG2PanelRunner(events=events) if consult_runner == "ag2" else FakePanelRunner()
+        service = ConsultationService(
+            blackboard,
+            panel,
+            ConsultationPolicy(),
+            panel_runner=consult_runner,
+            events=events,
+        )
+        stop_event = threading.Event()
+        consult_thread = threading.Thread(
+            target=service.run_until_idle,
+            kwargs={
+                "max_seconds": max(consult_deadline * 4, 900.0),
+                "idle_seconds": 5.0,
+                "poll_seconds": 0.5,
+                "stop_event": stop_event,
+            },
+            daemon=True,
+        )
+        consult_thread.start()
+
+    if llm == "fake":
+        console.print("[yellow]fake analyst/synthesis models: this is a mechanics run[/yellow]")
+    if consult and consult_runner == "fake":
+        console.print("[yellow]fake consultation panel: transcripts are fixtures[/yellow]")
+    if panel_runner == "fake":
+        console.print("[yellow]fake final panel: its review is a fixture[/yellow]")
+    try:
+        if driver == "scripted":
+            from spirit_study.drivers.scripted_driver.runner import ScriptedDriver
+
+            runner = ScriptedDriver(max_rounds=max_rounds)
+        else:
+            runner = get_driver(driver)
+        try:
+            result = asyncio.run(runner.run(context))
+        finally:
+            if stop_event is not None:
+                stop_event.set()
+            if consult_thread is not None:
+                consult_thread.join(timeout=consult_deadline + 120)
+                if consult_thread.is_alive():
+                    console.print(
+                        "[yellow]consultation sidecar is still running; continuing[/yellow]"
+                    )
+    except ProviderRefusedError as exc:
+        events.emit("run_error", error=str(exc))
+        events.close()
+        blackboard.close()
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from None
+    except BudgetExceeded as exc:
+        events.emit("run_error", error=str(exc))
+        events.close()
+        blackboard.close()
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from None
+    except ProviderError as exc:
+        events.emit("run_error", error=str(exc))
+        events.close()
+        blackboard.close()
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from None
+
+    write_result(result, out / "result.json")
+    connection = connect()
+    errors = validate_result(result, connection, blackboard)
+    connection.close()
+    blackboard.close()
+    if errors:
+        events.emit("run_error", error="; ".join(errors))
+        events.close()
+        for error in errors:
+            console.print(f"[red]{error}[/red]")
+        raise typer.Exit(code=1)
+    events.emit(
+        "run_end",
+        calls=result.usage_total.calls,
+        cost=result.usage_total.estimated_cost_usd,
+    )
+
+    definition = result.definitions[-1]
+    if panel_runner != "none":
+        panel_impl = (
+            AG2FinalPanelRunner(events=events) if panel_runner == "ag2" else FakeFinalPanelRunner()
+        )
+        events.emit(
+            "panel_start",
+            panel="final",
+            definition_id=definition.definition_id,
+        )
+        try:
+            review = run_panel(out, panel_impl)
+        except Exception as exc:  # noqa: BLE001 - the run is still usable
+            console.print(f"[yellow]final panel failed: {exc}[/yellow]")
+        else:
+            events.emit(
+                "panel_end",
+                panel="final",
+                verdict=review.verdict,
+                confidence=review.confidence,
+            )
+
+    thesis_client = FakeLLM() if thesis_llm == "fake" else OpenAICompatibleClient()
+    thesis = None
+    thesis_failed = False
+    try:
+        thesis = generate_thesis(out, thesis_client, force=True, events=events)
+    except Exception as exc:  # noqa: BLE001 - still show the run
+        thesis_failed = True
+        events.emit("thesis_error", error=str(exc))
+        console.print(f"[red]thesis failed: {exc}[/red]")
+    report = audit_run(out)
+    snapshot = publish_thesis(out) if thesis is not None else None
+    for check in report.checks:
+        console.print(f"[green]ok[/green] {check}")
+    for error in report.errors:
+        console.print(f"[red]error[/red] {error}")
+    page = project_root() / "reports" / f"{out.name}.html"
+    connection = connect()
+    generate_review(connection, page, run_paths=[out])
+    connection.close()
+    events.close()
+    claim_count = len(thesis.thesis.claims) if thesis is not None else 0
+    console.print(
+        f"definition: {definition.definition_id} · "
+        f"thesis claims: {claim_count} · "
+        f"calls: {result.usage_total.calls} · "
+        f"cost: ${result.usage_total.estimated_cost_usd:.4f}"
+    )
+    console.print(f"result: {out / 'result.json'}")
+    console.print(f"thesis: {out / 'thesis.md'}")
+    if snapshot is not None:
+        console.print(f"snapshot: {snapshot}")
+    console.print(f"review: {page}")
+    if not no_ui:
+        webbrowser.open(page.resolve().as_uri())
+    if thesis_failed or not report.valid:
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -599,16 +910,12 @@ def assemble(
         raise typer.Exit(code=1)
     manifest, _packs = load_run(run_dir)
     result = load_result(result_path)
-    blackboard = Blackboard(
-        run_dir / "blackboard.sqlite", run_id=manifest.run_id
-    )
+    blackboard = Blackboard(run_dir / "blackboard.sqlite", run_id=manifest.run_id)
     connection = connect()
     errors = validate_result(result, connection, blackboard)
     blackboard.close()
     if result.run_id != manifest.run_id:
-        errors.append(
-            f"result run_id {result.run_id} does not match manifest {manifest.run_id}"
-        )
+        errors.append(f"result run_id {result.run_id} does not match manifest {manifest.run_id}")
     if result.spec.content_hash != manifest.spec.content_hash:
         errors.append("result spec hash does not match the prepared run")
     if errors:
@@ -624,9 +931,7 @@ def ask(
     question: str | None = typer.Option(None, "--question"),
     complexity: str = typer.Option("high", "--complexity"),
     why: str = typer.Option("Human-raised question.", "--why"),
-    evidence: Annotated[
-        list[str] | None, typer.Option("--evidence")
-    ] = None,
+    evidence: Annotated[list[str] | None, typer.Option("--evidence")] = None,
     disagreement: bool = typer.Option(False, "--disagreement"),
     answer_entry: str | None = typer.Option(None, "--answer-entry"),
     conclusion: str | None = typer.Option(None, "--conclusion"),
@@ -650,9 +955,7 @@ def ask(
 
     run_dir = resolve_run_dir(run_id)
     manifest, _packs = load_run(run_dir)
-    blackboard = Blackboard(
-        run_dir / "blackboard.sqlite", run_id=manifest.run_id
-    )
+    blackboard = Blackboard(run_dir / "blackboard.sqlite", run_id=manifest.run_id)
     if answer_entry is not None:
         if not conclusion:
             console.print("[red]--answer-entry requires --conclusion[/red]")
@@ -669,6 +972,7 @@ def ask(
             question_id=question_id,
             participants=["human"],
             model_profiles=["human"],
+            panel_runner="human",
             transcript=[],
             conclusion=conclusion,
             confidence=confidence,  # type: ignore[arg-type]
@@ -700,9 +1004,7 @@ def ask(
         question_id=question_id,
         complexity=complexity,  # type: ignore[arg-type]
         why_it_matters=why,
-        evidence_refs=[
-            EvidenceRef(kind="occurrence", ref=ref) for ref in (evidence or [])
-        ],
+        evidence_refs=[EvidenceRef(kind="occurrence", ref=ref) for ref in (evidence or [])],
         confidence=confidence,  # type: ignore[arg-type]
         disagreement=disagreement,
     )
@@ -734,6 +1036,7 @@ def consult_serve(
     max_seconds: float = typer.Option(300.0, "--max-seconds"),
     idle_seconds: float = typer.Option(5.0, "--idle-seconds"),
     poll_seconds: float = typer.Option(0.5, "--poll-seconds"),
+    trace: bool = typer.Option(False, "--trace/--no-trace"),
 ) -> None:
     """Poll a run's blackboard and answer eligible questions with the panel."""
     from spirit_study.blackboard.store import Blackboard
@@ -745,6 +1048,11 @@ def consult_serve(
 
     run_dir = resolve_run_dir(run_id)
     manifest, _packs = load_run(run_dir)
+    events = None
+    if trace:
+        from spirit_study.report.events import EventLog
+
+        events = EventLog(run_dir / "events.jsonl", echo=True)
     if runner == "fake":
         panel = FakePanelRunner()
     elif runner == "ag2":
@@ -756,7 +1064,7 @@ def consult_serve(
                 "ag2 extra: uv run --python 3.13 --extra ag2 ss consult serve ...[/red]"
             )
             raise typer.Exit(code=1) from None
-        panel = AG2PanelRunner()
+        panel = AG2PanelRunner(events=events)
     else:
         console.print("[red]--runner must be ag2 or fake[/red]")
         raise typer.Exit(code=1)
@@ -767,10 +1075,14 @@ def consult_serve(
         max_tokens=max_tokens,
         lease_seconds=lease_seconds,
     )
-    blackboard = Blackboard(
-        run_dir / "blackboard.sqlite", run_id=manifest.run_id
+    blackboard = Blackboard(run_dir / "blackboard.sqlite", run_id=manifest.run_id)
+    service = ConsultationService(
+        blackboard,
+        panel,
+        policy,
+        panel_runner=runner,
+        events=events,
     )
-    service = ConsultationService(blackboard, panel, policy)
     with console.status("consulting..."):
         outcomes = service.run_until_idle(
             max_seconds=max_seconds,
@@ -778,13 +1090,12 @@ def consult_serve(
             poll_seconds=poll_seconds,
         )
     blackboard.close()
+    if events is not None:
+        events.close()
     console.print(f"consultations: {len(outcomes)}")
     for outcome in outcomes:
         question_id = outcome.question_entry.payload.get("question_id", "")
-        console.print(
-            f"{question_id}: {outcome.result.conclusion} "
-            f"({outcome.result.confidence})"
-        )
+        console.print(f"{question_id}: {outcome.result.conclusion} ({outcome.result.confidence})")
 
 
 mcp_app = typer.Typer(
@@ -874,9 +1185,7 @@ def findings(
         console.print("[red]pass exactly one of --run or --root[/red]")
         raise typer.Exit(code=1)
     paths = (
-        [resolve_run_dir(run_id)]
-        if run_id is not None
-        else discover_finding_runs(root)  # type: ignore[arg-type]
+        [resolve_run_dir(run_id)] if run_id is not None else discover_finding_runs(root)  # type: ignore[arg-type]
     )
     runs = [load_run_findings(path) for path in paths]
     if driver is not None:
@@ -886,11 +1195,7 @@ def findings(
         raise typer.Exit(code=1)
     if out is None and run_id is not None:
         parent = paths[0].parent.name
-        slug = (
-            f"{parent}-{paths[0].name}"
-            if parent in DRIVER_NAMES
-            else paths[0].name
-        )
+        slug = f"{parent}-{paths[0].name}" if parent in DRIVER_NAMES else paths[0].name
         out = Path("reports") / f"findings-{slug}.md"
     out_path = out or Path("reports/findings.md")
     write_markdown_report(runs, out_path)
@@ -899,27 +1204,156 @@ def findings(
     total_findings = sum(len(run.findings) for run in runs)
     console.print(f"runs: {len(runs)}  raw findings: {total_findings}")
     for run in runs:
-        definition_id = (
-            run.definition.definition_id if run.definition is not None else "—"
-        )
-        console.print(
-            f"{run.path}: findings={len(run.findings)} "
-            f"definition={definition_id}"
-        )
+        definition_id = run.definition.definition_id if run.definition is not None else "—"
+        console.print(f"{run.path}: findings={len(run.findings)} definition={definition_id}")
     console.print(f"report: {out_path}")
     if json_out is not None:
         console.print(f"json: {json_out}")
 
 
 @app.command()
+def panel(
+    run_id: str = typer.Option(..., "--run"),
+    runner: str = typer.Option("fake", "--runner"),
+    max_turns: int = typer.Option(8, "--max-turns"),
+    max_tokens: int = typer.Option(4000, "--max-tokens"),
+    force: bool = typer.Option(False, "--force/--no-force"),
+    trace: bool = typer.Option(False, "--trace/--no-trace"),
+) -> None:
+    """Review the final definition with the cross-family final panel."""
+    from spirit_study.consult.final_panel import (
+        AG2FinalPanelRunner,
+        FakeFinalPanelRunner,
+    )
+    from spirit_study.pipeline.panel import run_panel
+    from spirit_study.pipeline.prepare import resolve_run_dir
+
+    run_dir = resolve_run_dir(run_id)
+    target = run_dir / "panel.json"
+    if target.exists() and not force:
+        console.print(f"[red]{target} already exists; pass --force[/red]")
+        raise typer.Exit(code=1)
+    events = None
+    if trace:
+        from spirit_study.report.events import EventLog
+
+        events = EventLog(run_dir / "events.jsonl", echo=True)
+    if runner == "fake":
+        panel_runner = FakeFinalPanelRunner()
+    elif runner == "ag2":
+        try:
+            import autogen  # noqa: F401
+        except ImportError:
+            console.print(
+                "[red]AG2 Classic is not installed. Run with Python 3.13 and the "
+                "ag2 extra: uv run --python 3.13 --extra ag2 ss panel ...[/red]"
+            )
+            raise typer.Exit(code=1) from None
+        panel_runner = AG2FinalPanelRunner(events=events)
+    else:
+        console.print("[red]--runner must be fake or ag2[/red]")
+        raise typer.Exit(code=1)
+    if events is not None:
+        events.emit("panel_start", definition_id="", panel="final")
+    with console.status("reviewing the definition..."):
+        review = run_panel(
+            run_dir,
+            panel_runner,
+            max_turns=max_turns,
+            max_tokens=max_tokens,
+        )
+    if events is not None:
+        events.emit(
+            "panel_end",
+            verdict=review.verdict,
+            confidence=review.confidence,
+            panel="final",
+        )
+        events.close()
+    console.print(
+        f"panel: {review.verdict} ({review.confidence}) · "
+        f"{len(review.concerns)} concerns · {len(review.dissent)} dissent"
+    )
+    console.print(f"panel review: {target}")
+
+
+@app.command()
+def thesis(
+    run_id: str = typer.Option(..., "--run"),
+    llm: str = typer.Option("live", "--llm"),
+    force: bool = typer.Option(False, "--force/--no-force"),
+    trace: bool = typer.Option(False, "--trace/--no-trace"),
+    publish: bool = typer.Option(True, "--publish/--no-publish"),
+) -> None:
+    """Write the auditable thesis for a completed run."""
+    from spirit_study.pipeline.fake import FakeLLM
+    from spirit_study.pipeline.prepare import resolve_run_dir
+    from spirit_study.pipeline.thesis import generate_thesis, publish_thesis
+
+    if llm not in {"fake", "live"}:
+        console.print("[red]--llm must be fake or live[/red]")
+        raise typer.Exit(code=1)
+    run_dir = resolve_run_dir(run_id)
+    if not (run_dir / "result.json").exists():
+        console.print(f"[red]no result.json at {run_dir}[/red]")
+        raise typer.Exit(code=1)
+    events = None
+    if trace:
+        from spirit_study.report.events import EventLog
+
+        events = EventLog(run_dir / "events.jsonl", echo=True)
+    if llm == "fake":
+        client = FakeLLM()
+    else:
+        from spirit_study.llm.openai_compat import OpenAICompatibleClient
+
+        client = OpenAICompatibleClient()
+    try:
+        record = generate_thesis(run_dir, client, force=force, events=events)
+    except FileExistsError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from None
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from None
+    finally:
+        if events is not None:
+            events.close()
+    console.print(
+        f"thesis: {len(record.thesis.claims)} claims · "
+        f"{len(record.thesis.sections)} sections · "
+        f"model {record.model_profile or 'unknown'}"
+    )
+    console.print(f"thesis: {run_dir / 'thesis.md'}")
+    console.print(f"json: {run_dir / 'thesis.json'}")
+    if publish:
+        snapshot = publish_thesis(run_dir)
+        console.print(f"snapshot: {snapshot}")
+
+
+@app.command()
+def audit(run_id: str = typer.Option(..., "--run")) -> None:
+    """Audit the result, final panel and thesis for traceability."""
+    from spirit_study.pipeline.audit import audit_run
+    from spirit_study.pipeline.prepare import resolve_run_dir
+
+    report = audit_run(resolve_run_dir(run_id))
+    for check in report.checks:
+        console.print(f"[green]ok[/green] {check}")
+    for error in report.errors:
+        console.print(f"[red]error[/red] {error}")
+    console.print(
+        f"{'valid' if report.valid else 'invalid'}: {len(report.errors)} errors · {report.run_id}"
+    )
+    if not report.valid:
+        raise typer.Exit(code=1)
+
+
+@app.command()
 def probe(
-    all_profiles: bool = typer.Option(
-        False, "--all", help="Probe every configured profile."
-    ),
+    all_profiles: bool = typer.Option(False, "--all", help="Probe every configured profile."),
     profile_names: Annotated[list[str] | None, typer.Option("--profile")] = None,
-    full: bool = typer.Option(
-        False, "--full", help="Also probe tool calling and streaming."
-    ),
+    full: bool = typer.Option(False, "--full", help="Also probe tool calling and streaming."),
     out: Annotated[Path | None, typer.Option("--out")] = None,
 ) -> None:
     """Probe model endpoints and write the capability matrix."""

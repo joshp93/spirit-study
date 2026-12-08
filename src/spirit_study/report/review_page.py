@@ -585,6 +585,57 @@ function verificationCard(verification) {
     '</section>';
 }
 
+function panelSection(panel) {
+  if (!panel) return '';
+  const transcript = (panel.transcript || []).map((message, index) =>
+    '<div class="message"><div class="speaker">' +
+    esc(message.speaker || ('turn ' + (index + 1))) + '</div>' +
+    '<div class="content">' + esc(message.content || '') + '</div></div>'
+  ).join('');
+  const concerns = (panel.concerns || []).length
+    ? '<h4>Concerns</h4><ul>' + panel.concerns.map((item) =>
+        '<li>' + esc(item) + '</li>').join('') + '</ul>'
+    : '';
+  const dissent = (panel.dissent || []).length
+    ? '<h4>Dissent</h4><ul>' + panel.dissent.map((item) =>
+        '<li>' + esc(item) + '</li>').join('') + '</ul>'
+    : '';
+  return '<h3 class="section-title">Final panel</h3>' +
+    '<section class="card">' +
+      '<h3>' + esc(panel.panel_id) + ' ' +
+        badge(panel.verdict, panel.verdict === 'accept' ? 'ok' :
+          panel.verdict === 'reject' ? 'bad' : 'warn') + '</h3>' +
+      '<div class="meta">' +
+        badge('confidence ' + (panel.confidence || '—'),
+          confidenceClass(panel.confidence)) +
+        '<span>' + esc((panel.participants || []).join(', ')) + '</span>' +
+        '<span>' + esc((panel.model_profiles || []).join(', ')) + '</span>' +
+      '</div>' +
+      '<p class="statement">' + esc(panel.summary || '') + '</p>' +
+      concerns + dissent +
+      '<h4>Discussion</h4>' + (transcript || '<p class="note">No transcript.</p>') +
+    '</section>';
+}
+
+function thesisSection(record) {
+  if (!record || !record.thesis) return '';
+  const thesis = record.thesis;
+  return '<h3 class="section-title">Thesis</h3>' +
+    '<section class="card">' +
+      '<h3>' + esc(thesis.title) + '</h3>' +
+      '<p class="statement">' + esc(thesis.abstract) + '</p>' +
+      '<div class="meta">' +
+        '<span>' + (thesis.claims || []).length + ' claims</span>' +
+        '<span>' + (thesis.sections || []).length + ' sections</span>' +
+        '<span>model ' + esc(record.model_profile || '—') + '</span>' +
+      '</div>' +
+      ((thesis.dissent || []).length
+        ? '<h4>Dissent</h4><ul>' + thesis.dissent.map((item) =>
+            '<li>' + esc(item) + '</li>').join('') + '</ul>'
+        : '') +
+    '</section>';
+}
+
 function renderSynthesis() {
   const run = currentRun();
   if (!run) return;
@@ -622,6 +673,8 @@ function renderSynthesis() {
   html += run.verifications.length
     ? run.verifications.map((verification) => verificationCard(verification)).join('')
     : '<div class="empty">No verification rounds.</div>';
+  html += panelSection(run.panel);
+  html += thesisSection(run.thesis);
   if (unresolved.length) {
     html += '<h3 class="section-title">Unresolved disputes (' + unresolved.length +
       ')</h3><section class="card"><ul>' + unresolved.map((item) =>
@@ -666,6 +719,9 @@ function questionDetail(question, run) {
       '<div class="meta">' +
         badge('confidence ' + (consultation.confidence || '—'),
           confidenceClass(consultation.confidence)) +
+        badge('panel ' + (consultation.panel_runner || 'unknown'),
+          consultation.panel_runner === 'fake' ? 'warn' :
+            consultation.panel_runner === 'ag2' ? 'ok' : '') +
         '<span>' + esc(consultation.consultation_id) + '</span>' +
         '<span>' + esc(when(consultation.created_at)) + '</span>' +
       '</div>' +
